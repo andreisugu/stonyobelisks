@@ -8,7 +8,7 @@ use pumpkin_plugin_api::recipe::{
     Ingredient, RecipeCategory, RecipeManager, ShapedRecipeBuilder, ShapelessRecipeBuilder,
 };
 use stonywaystones_core::config::RecipesConfig;
-use stonywaystones_core::{TravelItemKind, WaystoneVariant};
+use stonywaystones_core::{TravelItemKind, WarpPlateVariant, WaystoneVariant};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -150,9 +150,10 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             .await;
             item
         }
-        TravelItemKind::WarpPlate => {
-            let item = ItemStack::new("minecraft:polished_blackstone_pressure_plate", count);
-            item.set_custom_name(Some(legacy("&5Warp Plate"))).await;
+        TravelItemKind::WarpPlate(variant) => {
+            let item = ItemStack::new(variant.item_material(), count);
+            item.set_custom_name(Some(legacy(&format!("&5{}", variant.display_name()))))
+                .await;
             item.set_lore(vec![
                 legacy("&7Place on the ground, then sneak + right-click to link"),
                 legacy("&7it to any Waystone. Step on it to warp automatically!"),
@@ -164,6 +165,12 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
                 PDC_NAMESPACE.to_owned(),
                 PDC_KEY_KIND.to_owned(),
                 string_tree(kind.pdc_kind()),
+            )
+            .await;
+            item.set_custom_data(
+                PDC_NAMESPACE.to_owned(),
+                PDC_KEY_VARIANT.to_owned(),
+                string_tree(variant.key()),
             )
             .await;
             item
@@ -224,7 +231,17 @@ pub async fn identify_item(item: &ItemStack) -> Option<IdentifiedItem> {
         "warp_scroll" => TravelItemKind::WarpScroll,
         "return_scroll" => TravelItemKind::ReturnScroll,
         "bound_scroll" => TravelItemKind::BoundScroll,
-        "warp_plate" => TravelItemKind::WarpPlate,
+        "warp_plate" => {
+            let var_raw = read_pdc_string(
+                item.get_custom_data(PDC_NAMESPACE.to_owned(), PDC_KEY_VARIANT.to_owned())
+                    .await,
+            )
+            .unwrap_or_else(|| "blackstone".to_owned());
+            let variant = var_raw
+                .parse::<WarpPlateVariant>()
+                .unwrap_or(WarpPlateVariant::Blackstone);
+            TravelItemKind::WarpPlate(variant)
+        }
         _ => return None,
     };
 
@@ -248,7 +265,10 @@ pub async fn identify_item(item: &ItemStack) -> Option<IdentifiedItem> {
         {
             return None;
         }
-        if kind == TravelItemKind::WarpPlate && plain.eq_ignore_ascii_case("Warp Plate") {
+        if let TravelItemKind::WarpPlate(v) = kind
+            && (plain.eq_ignore_ascii_case(v.display_name())
+                || plain.eq_ignore_ascii_case("Warp Plate"))
+        {
             return None;
         }
         Some(plain)
@@ -341,16 +361,20 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
     }
 
     if cfg.enable_warp_plates {
-        let plate = build_item(TravelItemKind::WarpPlate, 1).await;
-        let builder = ShapedRecipeBuilder::new("stonywaystones:warp_plate", plate)
-            .shape([" A ", "BEB", "BBB"])
-            .key('A', Ingredient::item("minecraft:amethyst_shard"))
-            .key('E', Ingredient::item("minecraft:ender_pearl"))
-            .key('B', Ingredient::item("minecraft:polished_blackstone"))
-            .category(RecipeCategory::Redstone);
-        match recipes.register_shaped_recipe(builder).await {
-            Ok(()) => registered += 1,
-            Err(err) => warn!(?err, "failed to register warp_plate recipe"),
+        for variant in WarpPlateVariant::ALL {
+            let plate = build_item(TravelItemKind::WarpPlate(variant), 1).await;
+            let recipe_id = format!("stonywaystones:warp_plate_{}", variant.key());
+            let builder = ShapedRecipeBuilder::new(&recipe_id, plate)
+                .shape([" A ", "BEB", "BBB"])
+                .key('A', Ingredient::item("minecraft:amethyst_shard"))
+                .key('E', Ingredient::item("minecraft:ender_pearl"))
+                .key('B', Ingredient::item(variant.craft_ingredient()))
+                .category(RecipeCategory::Redstone)
+                .group("stonywaystones:warp_plates");
+            match recipes.register_shaped_recipe(builder).await {
+                Ok(()) => registered += 1,
+                Err(err) => warn!(%recipe_id, ?err, "failed to register warp_plate recipe"),
+            }
         }
     }
 

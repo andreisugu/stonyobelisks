@@ -114,6 +114,17 @@ pub async fn clear_monument_blocks(world: &World, ws: &Waystone) {
         .await;
 }
 
+/// Places (or repairs) a Warp Plate block matching its variant in `world`.
+pub async fn build_warp_plate_block(world: &World, plate: &WarpPlate) {
+    let _ = world
+        .set_block_by_name(
+            to_block_pos(&plate.pos.coord),
+            plate.variant.block_id().to_owned(),
+            notify_all(),
+        )
+        .await;
+}
+
 /// Clears a Warp Plate block cleanly.
 pub async fn clear_warp_plate_block(world: &World, plate: &WarpPlate) {
     let flags = notify_all() | BlockFlags::SKIP_DROPS;
@@ -124,6 +135,67 @@ pub async fn clear_warp_plate_block(world: &World, plate: &WarpPlate) {
             flags,
         )
         .await;
+}
+
+/// Renders the floating nameplate `TextComponent` for a Warp Plate.
+#[must_use]
+pub fn warp_plate_nameplate_text(plate: &WarpPlate, target_name: Option<&str>) -> TextComponent {
+    let subtitle = match target_name {
+        Some(target) => format!("&b→ &f{target}"),
+        None => "&7Unlinked".to_owned(),
+    };
+    TextComponent::from_legacy_string_with_code(&format!("&5&l{}\n{subtitle}", plate.name), '&')
+}
+
+/// Removes any existing floating nameplate entity associated with `plate`.
+pub fn remove_warp_plate_nameplate(world: &World, plate: &WarpPlate) {
+    let cx = f64::from(plate.pos.coord.x) + 0.5;
+    let cy = f64::from(plate.pos.coord.y) + 1.15;
+    let cz = f64::from(plate.pos.coord.z) + 0.5;
+    let min: Position = (cx - 0.8, cy - 0.8, cz - 0.8);
+    let max: Position = (cx + 0.8, cy + 0.8, cz + 0.8);
+    for entity in world.get_entities_in_box(min, max) {
+        let matches_uuid = plate
+            .nameplate_entity_uuid
+            .is_some_and(|id| from_wit_uuid(entity.get_uuid()) == id);
+        if matches_uuid || entity.get_type() == EntityType::TextDisplay {
+            entity.remove();
+        }
+    }
+}
+
+/// Spawns or refreshes a floating `TextDisplay` nameplate above `plate` when enabled.
+pub async fn sync_warp_plate_nameplate(
+    world: &World,
+    plate: &WarpPlate,
+    target_name: Option<&str>,
+    enabled: bool,
+) -> Option<Uuid> {
+    remove_warp_plate_nameplate(world, plate);
+    if !enabled {
+        return None;
+    }
+    let pos: Position = (
+        f64::from(plate.pos.coord.x) + 0.5,
+        f64::from(plate.pos.coord.y) + 1.15,
+        f64::from(plate.pos.coord.z) + 0.5,
+    );
+    let entity = world.spawn_entity(EntityType::TextDisplay, pos).await;
+    if let Some(text_display) = entity.as_text_display() {
+        text_display.set_text(warp_plate_nameplate_text(plate, target_name));
+        text_display.set_shadow(true);
+        text_display.set_see_through(false);
+        text_display.set_alignment(TextAlignment::Center);
+        text_display.set_line_width(220);
+        text_display.set_background(0x6600_0000_u32 as i32);
+        let base_display = text_display.get_display();
+        base_display.set_billboard(BillboardMode::Center);
+        base_display.set_view_range(0.5);
+        base_display.set_brightness((15 << 4) | (15 << 20));
+    } else {
+        warn!(warp_plate = %plate.name, "spawned TextDisplay did not cast to TextDisplayEntity");
+    }
+    Some(from_wit_uuid(entity.get_uuid()))
 }
 
 /// Renders the floating nameplate `TextComponent` for a Waystone.

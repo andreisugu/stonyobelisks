@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::config::RecipesConfig;
-use crate::model::{TravelItemKind, WaystoneVariant};
+use crate::model::{TravelItemKind, WarpPlateVariant, WaystoneVariant};
 
 /// A matched StonyWaystones crafting recipe and its exact per-craft ingredient costs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,14 +41,13 @@ pub fn qualify_item_id(id: &str) -> String {
 #[must_use]
 pub fn is_candidate_output(output_item_id: &str) -> bool {
     let out = qualify_item_id(output_item_id);
-    matches!(
-        out.as_str(),
-        "minecraft:amethyst_shard"
-            | "minecraft:paper"
-            | "minecraft:polished_blackstone_pressure_plate"
-    ) || WaystoneVariant::ALL
-        .iter()
-        .any(|v| v.item_material() == out)
+    matches!(out.as_str(), "minecraft:amethyst_shard" | "minecraft:paper")
+        || WaystoneVariant::ALL
+            .iter()
+            .any(|v| v.item_material() == out)
+        || WarpPlateVariant::ALL
+            .iter()
+            .any(|v| v.item_material() == out)
 }
 
 fn has_all(missing: &HashMap<String, u32>, reqs: &[(&str, u32)]) -> bool {
@@ -157,16 +156,23 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        "minecraft:polished_blackstone_pressure_plate" if cfg.enable_warp_plates => {
+        out if cfg.enable_warp_plates
+            && WarpPlateVariant::ALL
+                .iter()
+                .any(|v| v.item_material() == out) =>
+        {
+            let variant = WarpPlateVariant::ALL
+                .into_iter()
+                .find(|v| v.item_material() == out)?;
             let reqs = [
                 ("minecraft:amethyst_shard", 1),
                 ("minecraft:ender_pearl", 1),
-                ("minecraft:polished_blackstone", 5),
+                (variant.craft_ingredient(), 5),
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::WarpPlate,
-                    base_item_id: "minecraft:polished_blackstone_pressure_plate",
+                    kind: TravelItemKind::WarpPlate(variant),
+                    base_item_id: variant.item_material(),
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
                 });
@@ -296,8 +302,51 @@ mod tests {
             &cfg,
         )
         .expect("warp plate");
-        assert_eq!(plate.kind, TravelItemKind::WarpPlate);
+        assert_eq!(
+            plate.kind,
+            TravelItemKind::WarpPlate(WarpPlateVariant::Blackstone)
+        );
         assert_eq!(plate.yield_count, 1);
+    }
+
+    #[test]
+    fn matches_all_8_warp_plate_variants() {
+        let cfg = RecipesConfig::default();
+        for variant in WarpPlateVariant::ALL {
+            assert!(
+                is_candidate_output(variant.item_material()),
+                "missing candidate output for {variant:?}: {}",
+                variant.item_material()
+            );
+            let missing = delta(&[
+                ("minecraft:amethyst_shard", 1),
+                ("minecraft:ender_pearl", 1),
+                (variant.craft_ingredient(), 5),
+            ]);
+            let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
+                .unwrap_or_else(|| panic!("warp plate recipe should match for {variant:?}"));
+            assert_eq!(spec.kind, TravelItemKind::WarpPlate(variant));
+            assert_eq!(spec.base_item_id, variant.item_material());
+            assert_eq!(spec.yield_count, 1);
+
+            // Vanilla 2-block pressure plate craft must NEVER match.
+            assert!(
+                match_crafted_recipe(
+                    variant.item_material(),
+                    &delta(&[(variant.craft_ingredient(), 2)]),
+                    &cfg
+                )
+                .is_none()
+            );
+
+            // Wrong output item ID must never match another variant.
+            if variant != WarpPlateVariant::Blackstone {
+                assert!(
+                    match_crafted_recipe("polished_blackstone_pressure_plate", &missing, &cfg)
+                        .is_none()
+                );
+            }
+        }
     }
 
     #[test]

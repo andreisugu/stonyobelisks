@@ -9,8 +9,8 @@ use pumpkin_plugin_api::command::{
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::{Server, TextComponent};
 use stonywaystones_core::{
-    BlockCoord, Config, DimensionPos, PlaceCheck, TravelItemKind, Visibility, WaystoneService,
-    WaystoneVariant, service::ReorderAction,
+    BlockCoord, Config, DimensionPos, PlaceCheck, TravelItemKind, Visibility, WarpPlateVariant,
+    WaystoneService, WaystoneVariant, service::ReorderAction,
 };
 
 use crate::items;
@@ -93,6 +93,7 @@ impl CommandSuggestionHandler for WsSuggest {
                 "share",
                 "visibility",
                 "protect",
+                "hologram",
                 "hide",
                 "unhide",
                 "forget",
@@ -114,6 +115,11 @@ impl CommandSuggestionHandler for WsSuggest {
                 "warp" | "icon" | "share" | "visibility" | "protect" | "hide" | "unhide"
                 | "forget" | "pin" | "reorder" | "remove" => {
                     visible_names_for_sender(&self.runtime, &sender).await
+                }
+                "hologram" => {
+                    let mut names = visible_names_for_sender(&self.runtime, &sender).await;
+                    names.extend(editable_plate_names_for_sender(&self.runtime, &sender).await);
+                    names
                 }
                 _ => Vec::new(),
             },
@@ -137,7 +143,7 @@ impl CommandSuggestionHandler for WsSuggest {
                     .into_iter()
                     .map(ToOwned::to_owned)
                     .collect(),
-                "protect" => vec!["on", "off"]
+                "protect" | "hologram" => vec!["on", "off"]
                     .into_iter()
                     .map(ToOwned::to_owned)
                     .collect(),
@@ -157,6 +163,10 @@ impl CommandSuggestionHandler for WsSuggest {
             },
             3 => match sub_parts.first().copied().unwrap_or("") {
                 "give" if sub_parts.get(2).copied() == Some("waystone") => WaystoneVariant::ALL
+                    .iter()
+                    .map(|v| v.key().to_owned())
+                    .collect(),
+                "give" if sub_parts.get(2).copied() == Some("warp_plate") => WarpPlateVariant::ALL
                     .iter()
                     .map(|v| v.key().to_owned())
                     .collect(),
@@ -210,6 +220,32 @@ async fn visible_names_for_sender(runtime: &Arc<Runtime>, sender: &CommandSender
             .service
             .lock()
             .map(|s| s.all_waystones().map(|w| w.name.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+async fn editable_plate_names_for_sender(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+) -> Vec<String> {
+    if let Some(player) = sender.as_player() {
+        let is_manager = runtime.is_manager(&player).await;
+        let uuid = Runtime::uuid_of(&player);
+        runtime
+            .service
+            .lock()
+            .map(|s| {
+                s.all_warp_plates()
+                    .filter(|p| s.can_edit_plate(p, uuid, is_manager))
+                    .map(|p| p.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        runtime
+            .service
+            .lock()
+            .map(|s| s.all_warp_plates().map(|p| p.name.clone()).collect())
             .unwrap_or_default()
     }
 }
@@ -420,6 +456,12 @@ async fn dispatch(
         }
         Some("visibility" | "vis") => cmd_visibility(runtime, sender, &args[1..]).await,
         Some("protect") => cmd_protect(runtime, sender, &args[1..]).await,
+        Some("hologram" | "holo") => {
+            if !require_use_perm(runtime, sender).await {
+                return;
+            }
+            cmd_hologram(runtime, sender, &args[1..]).await;
+        }
         Some("share") => cmd_share(runtime, sender, &args[1..]).await,
         Some("hide") => {
             if !require_use_perm(runtime, sender).await {
@@ -551,6 +593,10 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
+            "&b/ws hologram <name> <on|off> &8- &7Show or hide a Waystone or Warp Plate hologram",
+        );
+        send(
+            sender,
             "&b/ws share <name> <add|remove|list> [player] &8- &7Manage private shares",
         );
         send(
@@ -591,10 +637,11 @@ fn cmd_info(runtime: &Arc<Runtime>, sender: &CommandSender) {
     send(
         sender,
         &format!(
-            "&7Defaults: &fvisibility={}, protected={}, nameplates={}",
+            "&7Defaults: &fvisibility={}, protected={}, nameplates={}, plate-nameplates={}",
             cfg.general.default_visibility,
             cfg.general.default_protected,
-            cfg.general.display_nameplates
+            cfg.general.display_nameplates,
+            cfg.general.display_warp_plate_nameplates
         ),
     );
     send(
@@ -695,15 +742,15 @@ async fn cmd_give(
         return;
     };
 
-    let is_waystone = matches!(
+    let has_variant = matches!(
         item_arg
             .trim()
             .to_ascii_lowercase()
             .replace('-', "_")
             .as_str(),
-        "waystone" | "stone"
+        "waystone" | "stone" | "warp_plate" | "warpplate"
     );
-    let (variant_arg, amount_arg) = if is_waystone {
+    let (variant_arg, amount_arg) = if has_variant {
         match args.get(2) {
             Some(a) if a.parse::<i64>().is_ok() && args.get(3).is_none() => {
                 (None, Some(a.as_str()))
@@ -859,6 +906,7 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
     match res {
         Ok(ws) => {
             ui::refresh_waystone_nameplate(runtime, &ws).await;
+            ui::refresh_plates_targeting_waystone(runtime, ws.id).await;
             send(
                 sender,
                 &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
@@ -1061,6 +1109,75 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
             send(
                 sender,
                 &format!("&6[SW]&r &aProtection {state} for &f{}&a.", ws.name),
+            );
+        }
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
+    }
+}
+
+async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws hologram \"<name>\" <on|off>",
+        );
+        return;
+    }
+    let show = match args[1].to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" | "show" => true,
+        "off" | "false" | "no" | "hide" => false,
+        other => {
+            send(
+                sender,
+                &format!("&6[SW]&r &cInvalid value '{other}' (expected on or off)."),
+            );
+            return;
+        }
+    };
+    let ident = sender_identity(runtime, sender).await;
+    enum HoloTarget {
+        Waystone(stonywaystones_core::Waystone),
+        Plate(stonywaystones_core::WarpPlate),
+    }
+    let res: stonywaystones_core::Result<HoloTarget> = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        if let Some(ws) = resolve_visible_waystone(&svc, &args[0], &ident) {
+            svc.set_show_hologram(ws.id, ident.actor_uuid, ident.is_manager, show)
+                .map(HoloTarget::Waystone)
+        } else if let Some(plate) = svc.warp_plate_by_name(&args[0]).cloned() {
+            svc.set_warp_plate_show_hologram(plate.id, ident.actor_uuid, ident.is_manager, show)
+                .map(HoloTarget::Plate)
+        } else {
+            Err(stonywaystones_core::Error::WaystoneNotFound)
+        }
+    };
+    match res {
+        Ok(HoloTarget::Waystone(ws)) => {
+            ui::refresh_waystone_nameplate(runtime, &ws).await;
+            let state = if ws.show_hologram { "shown" } else { "hidden" };
+            send(
+                sender,
+                &format!("&6[SW]&r &aHologram {state} for Waystone &f{}&a.", ws.name),
+            );
+        }
+        Ok(HoloTarget::Plate(plate)) => {
+            ui::refresh_warp_plate_nameplate(runtime, &plate).await;
+            let state = if plate.show_hologram {
+                "shown"
+            } else {
+                "hidden"
+            };
+            send(
+                sender,
+                &format!(
+                    "&6[SW]&r &aHologram {state} for Warp Plate &f{}&a.",
+                    plate.name
+                ),
             );
         }
         Err(err) => send(
@@ -1343,13 +1460,20 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         return;
     }
     let ident = sender_identity(runtime, sender).await;
-    let res = {
+    let (linked_plates, res) = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
         match resolve_visible_waystone(&svc, &name, &ident).map(|w| w.id) {
-            Some(id) => svc.remove_waystone_by_command(id, ident.actor_uuid, ident.is_manager),
-            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+            Some(id) => {
+                let plates = svc.warp_plates_targeting(id);
+                let r = svc.remove_waystone_by_command(id, ident.actor_uuid, ident.is_manager);
+                (plates, r)
+            }
+            None => (
+                Vec::new(),
+                Err(stonywaystones_core::Error::WaystoneNotFound),
+            ),
         }
     };
     match res {
@@ -1357,6 +1481,10 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
             if let Some(world) = monument::find_world(&runtime.server, &removed.pos.coord.world) {
                 monument::remove_nameplate(&world, &removed);
                 monument::clear_monument_blocks(&world, &removed).await;
+            }
+            for mut plate in linked_plates {
+                plate.target_waystone = None;
+                ui::refresh_warp_plate_nameplate(runtime, &plate).await;
             }
             send(
                 sender,
@@ -1392,9 +1520,11 @@ async fn cmd_reload(runtime: &Arc<Runtime>, sender: &CommandSender) {
     if let Ok(mut svc) = runtime.service.lock() {
         svc.set_config(cfg);
     }
-    let (rebuilt, _, _) = runtime.rebuild_all_monuments().await;
+    let (rebuilt_ws, rebuilt_plates, _) = runtime.rebuild_all_monuments().await;
     send(
         sender,
-        &format!("&6[SW]&r &aReloaded config.toml and synced &f{rebuilt}&a Waystone nameplate(s)."),
+        &format!(
+            "&6[SW]&r &aReloaded config.toml and synced &f{rebuilt_ws}&a Waystone nameplate(s) and &f{rebuilt_plates}&a Warp Plate nameplate(s)."
+        ),
     );
 }

@@ -12,6 +12,10 @@ use crate::error::{Error, Result};
 /// Current JSON storage schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Maximum length of a waystone or warp plate name.
 pub const MAX_NAME_LEN: usize = 36;
 
@@ -196,6 +200,137 @@ impl FromStr for WaystoneVariant {
     }
 }
 
+/// Pressure-plate material styles for craftable Warp Plates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarpPlateVariant {
+    /// Polished blackstone pressure plate.
+    #[default]
+    Blackstone,
+    /// Stone pressure plate.
+    Stone,
+    /// Light weighted (gold) pressure plate.
+    Gold,
+    /// Heavy weighted (iron) pressure plate.
+    Iron,
+    /// Oak wooden pressure plate.
+    Oak,
+    /// Spruce wooden pressure plate.
+    Spruce,
+    /// Crimson wooden pressure plate.
+    Crimson,
+    /// Warped wooden pressure plate.
+    Warped,
+}
+
+impl WarpPlateVariant {
+    /// All supported Warp Plate variants in deterministic display order.
+    pub const ALL: [Self; 8] = [
+        Self::Blackstone,
+        Self::Stone,
+        Self::Gold,
+        Self::Iron,
+        Self::Oak,
+        Self::Spruce,
+        Self::Crimson,
+        Self::Warped,
+    ];
+
+    /// Stable machine key used in recipes, PDC tags, and commands.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Blackstone => "blackstone",
+            Self::Stone => "stone",
+            Self::Gold => "gold",
+            Self::Iron => "iron",
+            Self::Oak => "oak",
+            Self::Spruce => "spruce",
+            Self::Crimson => "crimson",
+            Self::Warped => "warped",
+        }
+    }
+
+    /// Human-friendly display name.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Blackstone => "Blackstone Warp Plate",
+            Self::Stone => "Stone Warp Plate",
+            Self::Gold => "Gold Warp Plate",
+            Self::Iron => "Iron Warp Plate",
+            Self::Oak => "Oak Warp Plate",
+            Self::Spruce => "Spruce Warp Plate",
+            Self::Crimson => "Crimson Warp Plate",
+            Self::Warped => "Warped Warp Plate",
+        }
+    }
+
+    /// Vanilla pressure plate block and item registry key.
+    #[must_use]
+    pub const fn block_id(self) -> &'static str {
+        match self {
+            Self::Blackstone => "minecraft:polished_blackstone_pressure_plate",
+            Self::Stone => "minecraft:stone_pressure_plate",
+            Self::Gold => "minecraft:light_weighted_pressure_plate",
+            Self::Iron => "minecraft:heavy_weighted_pressure_plate",
+            Self::Oak => "minecraft:oak_pressure_plate",
+            Self::Spruce => "minecraft:spruce_pressure_plate",
+            Self::Crimson => "minecraft:crimson_pressure_plate",
+            Self::Warped => "minecraft:warped_pressure_plate",
+        }
+    }
+
+    /// Item registry key used for the craftable Warp Plate item itself.
+    #[must_use]
+    pub const fn item_material(self) -> &'static str {
+        self.block_id()
+    }
+
+    /// Crafting base ingredient registry key (5x in the `" A " / "BEB" / "BBB"` pattern).
+    #[must_use]
+    pub const fn craft_ingredient(self) -> &'static str {
+        match self {
+            Self::Blackstone => "minecraft:polished_blackstone",
+            Self::Stone => "minecraft:stone",
+            Self::Gold => "minecraft:gold_ingot",
+            Self::Iron => "minecraft:iron_ingot",
+            Self::Oak => "minecraft:oak_planks",
+            Self::Spruce => "minecraft:spruce_planks",
+            Self::Crimson => "minecraft:crimson_planks",
+            Self::Warped => "minecraft:warped_planks",
+        }
+    }
+}
+
+impl fmt::Display for WarpPlateVariant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+impl FromStr for WarpPlateVariant {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let norm = s.trim().to_ascii_lowercase().replace('-', "_");
+        match norm.as_str() {
+            "blackstone" | "polished_blackstone" => Ok(Self::Blackstone),
+            "stone" => Ok(Self::Stone),
+            "gold" | "light_weighted" => Ok(Self::Gold),
+            "iron" | "heavy_weighted" => Ok(Self::Iron),
+            "oak" => Ok(Self::Oak),
+            "spruce" => Ok(Self::Spruce),
+            "crimson" => Ok(Self::Crimson),
+            "warped" => Ok(Self::Warped),
+            _ => Err(Error::UnknownIdentifier {
+                kind: "warp_plate_variant",
+                value: s.to_owned(),
+            }),
+        }
+    }
+}
+
 /// Who can see and warp to a Waystone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -368,6 +503,9 @@ pub struct Waystone {
     pub shared_with: Vec<String>,
     /// Unix epoch seconds when created.
     pub created_at: i64,
+    /// Whether this waystone displays its floating `TextDisplay` hologram (when enabled globally).
+    #[serde(default = "default_true")]
+    pub show_hologram: bool,
     /// UUID of the spawned `TextDisplay` nameplate entity, if active.
     #[serde(default)]
     pub nameplate_entity_uuid: Option<Uuid>,
@@ -391,6 +529,9 @@ pub struct WarpPlate {
     pub id: Uuid,
     /// Label for this plate.
     pub name: String,
+    /// Pressure plate material variant (defaults to `Blackstone` for legacy stores).
+    #[serde(default)]
+    pub variant: WarpPlateVariant,
     /// Plate block location.
     pub pos: DimensionPos,
     /// Owner UUID.
@@ -402,6 +543,12 @@ pub struct WarpPlate {
     pub target_waystone: Option<Uuid>,
     /// Protection flag.
     pub protected: bool,
+    /// Whether this plate displays its floating `TextDisplay` hologram (when enabled globally).
+    #[serde(default = "default_true")]
+    pub show_hologram: bool,
+    /// UUID of the spawned `TextDisplay` nameplate entity, if active.
+    #[serde(default)]
+    pub nameplate_entity_uuid: Option<Uuid>,
     /// Unix epoch seconds when created.
     pub created_at: i64,
 }
@@ -468,7 +615,7 @@ pub enum TravelItemKind {
     /// Single-use scroll that binds to a specific Waystone (sneak-right-click) and warps there.
     BoundScroll,
     /// Craftable pressure-plate warp pad that teleports anyone who steps on it to a linked Waystone.
-    WarpPlate,
+    WarpPlate(WarpPlateVariant),
 }
 
 impl TravelItemKind {
@@ -481,7 +628,7 @@ impl TravelItemKind {
             Self::WarpScroll => "warp_scroll",
             Self::ReturnScroll => "return_scroll",
             Self::BoundScroll => "bound_scroll",
-            Self::WarpPlate => "warp_plate",
+            Self::WarpPlate(_) => "warp_plate",
         }
     }
 
@@ -499,7 +646,13 @@ impl TravelItemKind {
             "warp_scroll" | "warpscroll" => Ok(Self::WarpScroll),
             "return_scroll" | "returnscroll" => Ok(Self::ReturnScroll),
             "bound_scroll" | "boundscroll" => Ok(Self::BoundScroll),
-            "warp_plate" | "warpplate" => Ok(Self::WarpPlate),
+            "warp_plate" | "warpplate" => {
+                let v = match variant {
+                    Some(raw) if !raw.trim().is_empty() => raw.parse::<WarpPlateVariant>()?,
+                    _ => WarpPlateVariant::Blackstone,
+                };
+                Ok(Self::WarpPlate(v))
+            }
             other => Err(Error::UnknownIdentifier {
                 kind: "item",
                 value: other.to_owned(),

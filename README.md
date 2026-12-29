@@ -18,9 +18,10 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
   - **Warp Scroll** — single-use scroll to warp anywhere at zero XP cost.
   - **Return Scroll** — single-use scroll back to your last used Waystone.
   - **Bound Scroll** — sneak + right-click a Waystone to bind; right-click anywhere later to warp directly.
-  - **Warp Plate** — placeable pressure plate linked (sneak + right-click) to any Waystone; step on it to warp automatically.
+  - **Warp Plate (8 variants)** — placeable pressure plate (`blackstone`, `stone`, `gold`, `iron`, `oak`, `spruce`, `crimson`, `warped`) with a floating `TextDisplay` hologram (`→ <Waystone>` or `Unlinked`). Sneak + right-click to link to any Waystone; step on it to warp automatically.
+- **Toggleable Floating Holograms:** Toggle Waystone and Warp Plate holograms globally (`general.display_nameplates` / `general.display_warp_plate_nameplates` in `config.toml`), per-monument/per-plate in the Chest GUI (`glow_ink_sac` / `ink_sac` in slot `34`), in the Bedrock `CustomForm`, or via `/ws hologram "<name>" <on|off>`.
 - **Dual Native UI:**
-  - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, bottom toolbar for visibility, protection, private chat rename, and private chat player sharing).
+  - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle).
   - **Bedrock Edition:** Native `SimpleForm` destination picker and `CustomForm` Waystone editor.
 - **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels).
 
@@ -40,6 +41,7 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 | `/ws icon "<waystone>" [item\|reset]` | Set or reset a Waystone's GUI icon (or drag any item onto it in the GUI!) |
 | `/ws visibility "<waystone>" <discoverable\|public\|private>` | Change Waystone visibility |
 | `/ws protect "<waystone>" <on\|off>` | Toggle break & explosion protection |
+| `/ws hologram "<name>" <on\|off>` | Show or hide a Waystone or Warp Plate floating hologram |
 | `/ws share "<waystone>" <add\|remove\|list> [player]` | Manage private share list |
 | `/ws remove <name>` | Dismantle a Waystone cleanly |
 | `/ws info` | Display version, storage counts, and active settings |

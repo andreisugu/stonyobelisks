@@ -198,4 +198,4 @@ exec 3>&-
 wait "$SRV_PID" 2>/dev/null || true
 SRV_PID=""
 
-echo "[waystones-smoke] PASS on Pumpkin $PUMPKIN_VERSION (17 recipes + config + commands + clean shutdown)"
+echo "[waystones-smoke] PASS on Pumpkin $PUMPKIN_VERSION (24 recipes + config + commands + clean shutdown)"

@@ -220,7 +220,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     }
                 }
             }
-            TravelItemKind::WarpPlate => {
+            TravelItemKind::WarpPlate(variant) => {
                 if !ev.player.has_permission(PLACE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
@@ -244,6 +244,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                             coord: coord.clone(),
                             yaw: ev.player.get_yaw(),
                         },
+                        variant,
                         Some(player_uuid),
                         player_name,
                         identified.custom_name,
@@ -254,15 +255,51 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 };
                 match placed {
                     Ok(plate) => {
-                        let (particles, sounds) = self.runtime.fx_flags();
-                        monument::play_activate_fx(&ev.player, &plate.pos.coord, particles, sounds);
-                        Runtime::send_player(
-                            &ev.player,
-                            &format!(
-                                "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Waystone.",
-                                plate.name
-                            ),
-                        );
+                        let rt = self.runtime.clone();
+                        let plate_clone = plate.clone();
+                        let wit_player = monument::to_wit_uuid(player_uuid);
+                        scheduler::schedule_delayed_task(1, move |server| async move {
+                            let Some(w) =
+                                monument::find_world(&server, &plate_clone.pos.coord.world)
+                            else {
+                                return;
+                            };
+                            let base_state =
+                                w.get_block_state(monument::to_block_pos(&plate_clone.pos.coord));
+                            if base_state.is_air {
+                                if let Ok(mut svc) = rt.service.lock() {
+                                    let _ = svc.remove_warp_plate(plate_clone.id, None, true);
+                                }
+                                if let Some(p) = server.get_player_by_uuid(wit_player) {
+                                    let inv = p.get_inventory();
+                                    if let Some(main) = inv.get_main_hand() {
+                                        inv.set_main_hand(Some(main)).await;
+                                    }
+                                    if let Some(off) = inv.get_off_hand() {
+                                        inv.set_off_hand(Some(off)).await;
+                                    }
+                                    inv.sync();
+                                }
+                                return;
+                            }
+                            ui::refresh_warp_plate_nameplate(&rt, &plate_clone).await;
+                            if let Some(p) = server.get_player_by_uuid(wit_player) {
+                                let (particles, sounds) = rt.fx_flags();
+                                monument::play_activate_fx(
+                                    &p,
+                                    &plate_clone.pos.coord,
+                                    particles,
+                                    sounds,
+                                );
+                                Runtime::send_player(
+                                    &p,
+                                    &format!(
+                                        "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Waystone.",
+                                        plate_clone.name
+                                    ),
+                                );
+                            }
+                        });
                     }
                     Err(err) => {
                         Runtime::send_player(
@@ -326,17 +363,23 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 None => (None, false, false),
             };
 
-            let remove_res = {
+            let (linked_plates, remove_res) = {
                 let Ok(mut svc) = self.runtime.service.lock() else {
                     return;
                 };
-                svc.remove_waystone(ws.id, actor_uuid, is_manager)
+                let plates = svc.warp_plates_targeting(ws.id);
+                let res = svc.remove_waystone(ws.id, actor_uuid, is_manager);
+                (plates, res)
             };
 
             match remove_res {
                 Ok(removed) => {
                     monument::remove_nameplate(&ev.target_world, &removed);
                     monument::clear_monument_blocks(&ev.target_world, &removed).await;
+                    for mut plate in linked_plates {
+                        plate.target_waystone = None;
+                        ui::refresh_warp_plate_nameplate(&self.runtime, &plate).await;
+                    }
 
                     if !is_creative {
                         let drop =
@@ -397,9 +440,11 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
             };
             match remove_res {
                 Ok(removed) => {
+                    monument::remove_warp_plate_nameplate(&ev.target_world, &removed);
                     monument::clear_warp_plate_block(&ev.target_world, &removed).await;
                     if !is_creative {
-                        let drop = items::build_item(TravelItemKind::WarpPlate, 1).await;
+                        let drop =
+                            items::build_item(TravelItemKind::WarpPlate(removed.variant), 1).await;
                         let drop_pos: Position = (
                             f64::from(removed.pos.coord.x) + 0.5,
                             f64::from(removed.pos.coord.y) + 0.3,
@@ -469,9 +514,11 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 svc.remove_warp_plate(plate.id, actor_uuid, is_manager)
             };
             if let Ok(removed) = remove_res {
+                monument::remove_warp_plate_nameplate(&ev.target_world, &removed);
                 monument::clear_warp_plate_block(&ev.target_world, &removed).await;
                 if !is_creative {
-                    let drop = items::build_item(TravelItemKind::WarpPlate, 1).await;
+                    let drop =
+                        items::build_item(TravelItemKind::WarpPlate(removed.variant), 1).await;
                     let drop_pos: Position = (
                         f64::from(removed.pos.coord.x) + 0.5,
                         f64::from(removed.pos.coord.y) + 0.3,
@@ -524,16 +571,25 @@ impl EventHandler<BlockDestroyEvent> for OnBlockDestroy {
             (ws, plate)
         };
         if let Some(ws) = unprotected_ws {
-            if let Ok(mut svc) = self.runtime.service.lock() {
+            let linked_plates = if let Ok(mut svc) = self.runtime.service.lock() {
+                let plates = svc.warp_plates_targeting(ws.id);
                 let _ = svc.remove_waystone(ws.id, None, true);
-            }
+                plates
+            } else {
+                Vec::new()
+            };
             monument::remove_nameplate(&ev.target_world, &ws);
             monument::clear_monument_blocks(&ev.target_world, &ws).await;
+            for mut plate in linked_plates {
+                plate.target_waystone = None;
+                ui::refresh_warp_plate_nameplate(&self.runtime, &plate).await;
+            }
         }
         if let Some(plate) = unprotected_plate {
             if let Ok(mut svc) = self.runtime.service.lock() {
                 let _ = svc.remove_warp_plate(plate.id, None, true);
             }
+            monument::remove_warp_plate_nameplate(&ev.target_world, &plate);
             monument::clear_warp_plate_block(&ev.target_world, &plate).await;
         }
     }
@@ -865,7 +921,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 ev.cancelled = true;
                 let _ = event.set(ev);
             }
-            TravelItemKind::Waystone(_) | TravelItemKind::WarpPlate => {}
+            TravelItemKind::Waystone(_) | TravelItemKind::WarpPlate(_) => {}
         }
     }
 }
@@ -1305,7 +1361,10 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
 
         match prompt.action {
             SignPromptAction::Rename => match parse_sign_rename(lines) {
-                None => Runtime::send_player(&ev.player, "&6[SW]&r &7Rename cancelled."),
+                None => {
+                    Runtime::send_actionbar(&ev.player, "");
+                    Runtime::send_player(&ev.player, "&6[SW]&r &7Rename cancelled.");
+                }
                 Some(new_name) => {
                     let res = self.runtime.service.lock().ok().map(|mut svc| {
                         svc.rename_waystone(
@@ -1318,21 +1377,30 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                     match res {
                         Some(Ok(ws)) => {
                             ui::refresh_waystone_nameplate(&self.runtime, &ws).await;
+                            ui::refresh_plates_targeting_waystone(&self.runtime, ws.id).await;
+                            Runtime::send_actionbar(
+                                &ev.player,
+                                &format!("&aRenamed to &f{}", ws.name),
+                            );
                             Runtime::send_player(
                                 &ev.player,
                                 &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
                             );
                         }
-                        Some(Err(err)) => Runtime::send_player(
-                            &ev.player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                        ),
-                        None => {}
+                        Some(Err(err)) => {
+                            Runtime::send_actionbar(&ev.player, "");
+                            Runtime::send_player(
+                                &ev.player,
+                                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            );
+                        }
+                        None => Runtime::send_actionbar(&ev.player, ""),
                     }
                 }
             },
             SignPromptAction::Share => {
                 if !self.runtime.can_edit_share(&ev.player).await {
+                    Runtime::send_actionbar(&ev.player, "");
                     Runtime::send_player(
                         &ev.player,
                         "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
@@ -1343,6 +1411,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                 }
                 let ops = parse_sign_share_tokens(lines);
                 if ops.is_empty() {
+                    Runtime::send_actionbar(&ev.player, "");
                     Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
                 } else {
                     let mut added = Vec::new();
@@ -1378,6 +1447,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                             }
                         }
                     }
+                    Runtime::send_actionbar(&ev.player, "");
                     if !added.is_empty() {
                         Runtime::send_player(
                             &ev.player,

@@ -14,7 +14,7 @@ pub use config::Config;
 pub use error::{Error, Result};
 pub use model::{
     BlockCoord, DimensionPos, PlayerProfile, StoreSnapshot, TravelItemKind, Visibility, WarpPlate,
-    Waystone, WaystoneVariant,
+    WarpPlateVariant, Waystone, WaystoneVariant,
 };
 pub use service::{
     PageSlice, PlaceCheck, TravelBypass, TravelCost, TravelRequest, WaystoneService,

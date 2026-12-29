@@ -11,7 +11,7 @@ use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::scheduler;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::world::BlockFlags;
-use stonywaystones_core::{BlockCoord, Visibility, Waystone, WaystoneService};
+use stonywaystones_core::{BlockCoord, Visibility, WarpPlate, Waystone, WaystoneService};
 use uuid::Uuid;
 
 use crate::monument;
@@ -37,6 +37,8 @@ pub const SLOT_INFO: u32 = 31;
 pub const SLOT_RENAME: u32 = 32;
 /// Current waystone share-with-players prompt button slot (owners/managers).
 pub const SLOT_SHARE: u32 = 33;
+/// Current waystone or warp plate floating hologram toggle slot (owners/managers).
+pub const SLOT_HOLOGRAM: u32 = 34;
 /// Next page button slot.
 pub const SLOT_NEXT: u32 = 35;
 
@@ -103,7 +105,18 @@ pub async fn open_java_chest_gui(
         origin_pos.2.floor() as i32,
     );
 
-    let (slice, source_ws, can_manage_source, show_coords, pinned_ids, xp_costs) = {
+    let (
+        slice,
+        source_ws,
+        linking_plate_obj,
+        can_manage_source,
+        can_manage_plate,
+        show_coords,
+        global_ws_holo,
+        global_plate_holo,
+        pinned_ids,
+        xp_costs,
+    ) = {
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
@@ -116,9 +129,13 @@ pub async fn open_java_chest_gui(
         );
         let slice = WaystoneService::paginate(&visible, page, SLOTS_PER_PAGE);
         let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
+        let plate_obj = linking_plate.and_then(|id| svc.get_warp_plate(id).cloned());
         let can_manage = src
             .as_ref()
             .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
+        let can_manage_pl = plate_obj
+            .as_ref()
+            .is_some_and(|p| svc.can_edit_plate(p, player_uuid, is_manager));
         let pinned: Vec<Uuid> = svc
             .player_profile(player_uuid)
             .map(|p| p.pinned.clone())
@@ -138,8 +155,12 @@ pub async fn open_java_chest_gui(
         (
             slice,
             src,
+            plate_obj,
             can_manage,
+            can_manage_pl,
             svc.config().general.show_coordinates_in_gui,
+            svc.config().general.display_nameplates,
+            svc.config().general.display_warp_plate_nameplates,
             pinned,
             costs,
         )
@@ -291,6 +312,34 @@ pub async fn open_java_chest_gui(
             .await;
             gui.set_item(SLOT_SHARE, share_btn).await;
         }
+
+        let (holo_mat, holo_title) = if src.show_hologram {
+            ("minecraft:glow_ink_sac", "&aHologram: Shown")
+        } else {
+            ("minecraft:ink_sac", "&7Hologram: Hidden")
+        };
+        let mut holo_lore = vec!["&7Toggle this Waystone's floating nameplate."];
+        if !global_ws_holo {
+            holo_lore.push("&cNote: Globally disabled in config.toml.");
+        }
+        holo_lore.push("&eClick to toggle.");
+        let holo_btn = build_button(holo_mat, holo_title, &holo_lore).await;
+        gui.set_item(SLOT_HOLOGRAM, holo_btn).await;
+    } else if let Some(ref plate) = linking_plate_obj
+        && can_manage_plate
+    {
+        let (holo_mat, holo_title) = if plate.show_hologram {
+            ("minecraft:glow_ink_sac", "&aHologram: Shown")
+        } else {
+            ("minecraft:ink_sac", "&7Hologram: Hidden")
+        };
+        let mut holo_lore = vec!["&7Toggle this Warp Plate's floating nameplate."];
+        if !global_plate_holo {
+            holo_lore.push("&cNote: Globally disabled in config.toml.");
+        }
+        holo_lore.push("&eClick to toggle.");
+        let holo_btn = build_button(holo_mat, holo_title, &holo_lore).await;
+        gui.set_item(SLOT_HOLOGRAM, holo_btn).await;
     }
 
     let info_item = build_button(
@@ -439,7 +488,7 @@ pub async fn handle_gui_click(
                             .get_waystone(target_id)
                             .map(|w| w.name.clone())
                             .unwrap_or_else(|| target_id.to_string());
-                        (p.name, target_name)
+                        (p, target_name)
                     })
             };
             if let Ok(mut guis) = runtime.guis.lock() {
@@ -447,10 +496,13 @@ pub async fn handle_gui_click(
             }
             player.close_inventory().await;
             match res {
-                Ok((plate_name, target_name)) => Runtime::send_player(
-                    player,
-                    &format!("&6[SW]&r &aLinked &f{plate_name}&a -> &f{target_name}&a."),
-                ),
+                Ok((plate, target_name)) => {
+                    refresh_warp_plate_nameplate(runtime, &plate).await;
+                    Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &aLinked &f{}&a -> &f{target_name}&a.", plate.name),
+                    );
+                }
                 Err(err) => Runtime::send_player(
                     player,
                     &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
@@ -746,6 +798,77 @@ pub async fn handle_gui_click(
                     return true;
                 }
                 open_sign_prompt(runtime, player, src_id, SignPromptAction::Share).await;
+            }
+        }
+        SLOT_HOLOGRAM => {
+            if let Some(plate_id) = session.linking_plate {
+                let is_manager = runtime.is_manager(player).await;
+                let updated = {
+                    let Ok(mut svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    let next = svc
+                        .get_warp_plate(plate_id)
+                        .is_some_and(|p| !p.show_hologram);
+                    svc.set_warp_plate_show_hologram(plate_id, Some(player_uuid), is_manager, next)
+                };
+                match updated {
+                    Ok(plate) => {
+                        refresh_warp_plate_nameplate(runtime, &plate).await;
+                        let label = if plate.show_hologram {
+                            "Shown"
+                        } else {
+                            "Hidden"
+                        };
+                        Runtime::send_actionbar(player, &format!("&eHologram: &f{label}"));
+                        open_java_chest_gui(
+                            runtime,
+                            player,
+                            None,
+                            Some(plate_id),
+                            false,
+                            false,
+                            session.page,
+                        )
+                        .await;
+                    }
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
+                }
+            } else if session.can_manage_source
+                && let Some(src_id) = session.source_waystone
+            {
+                let is_manager = runtime.is_manager(player).await;
+                let updated = {
+                    let Ok(mut svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    let next = svc.get_waystone(src_id).is_some_and(|w| !w.show_hologram);
+                    svc.set_show_hologram(src_id, Some(player_uuid), is_manager, next)
+                };
+                match updated {
+                    Ok(ws) => {
+                        refresh_waystone_nameplate(runtime, &ws).await;
+                        let label = if ws.show_hologram { "Shown" } else { "Hidden" };
+                        Runtime::send_actionbar(player, &format!("&eHologram: &f{label}"));
+                        open_java_chest_gui(
+                            runtime,
+                            player,
+                            session.source_waystone,
+                            None,
+                            session.used_warp_stone,
+                            session.used_warp_scroll,
+                            session.page,
+                        )
+                        .await;
+                    }
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
+                }
             }
         }
         _ => {}
@@ -1099,6 +1222,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
         )
         .dropdown(TextComponent::text("Visibility"), vis_options, vis_idx)
         .toggle(TextComponent::text("Protected"), ws.protected)
+        .toggle(TextComponent::text("Show Hologram"), ws.show_hologram)
         .input(
             TextComponent::text("Shared Players (comma-separated)"),
             "Alice, Bob",
@@ -1167,10 +1291,13 @@ pub async fn handle_bedrock_form_response(
                         svc.link_warp_plate(plate_id, target_id, Some(player_uuid), is_manager)
                     };
                     match res {
-                        Ok(p) => Runtime::send_player(
-                            player,
-                            &format!("&6[SW]&r &aLinked Warp Plate &f{}&a.", p.name),
-                        ),
+                        Ok(p) => {
+                            refresh_warp_plate_nameplate(runtime, &p).await;
+                            Runtime::send_player(
+                                player,
+                                &format!("&6[SW]&r &aLinked Warp Plate &f{}&a.", p.name),
+                            );
+                        }
                         Err(err) => Runtime::send_player(
                             player,
                             &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
@@ -1242,7 +1369,8 @@ pub async fn handle_bedrock_form_response(
                 return;
             }
             let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
-            let shared_raw = values.get(3).and_then(|v| v.as_str()).unwrap_or("");
+            let show_hologram = values.get(3).and_then(|v| v.as_bool()).unwrap_or(true);
+            let shared_raw = values.get(4).and_then(|v| v.as_str()).unwrap_or("");
 
             let updated = {
                 let Ok(mut svc) = runtime.service.lock() else {
@@ -1296,6 +1424,15 @@ pub async fn handle_bedrock_form_response(
                     );
                     return;
                 }
+                if let Err(err) =
+                    svc.set_show_hologram(waystone_id, Some(player_uuid), is_manager, show_hologram)
+                {
+                    Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    );
+                    return;
+                }
                 if can_edit_share {
                     let existing: Vec<String> = svc
                         .get_waystone(waystone_id)
@@ -1317,6 +1454,7 @@ pub async fn handle_bedrock_form_response(
 
             if let Some(ws) = updated {
                 refresh_waystone_nameplate(runtime, &ws).await;
+                refresh_plates_targeting_waystone(runtime, ws.id).await;
                 Runtime::send_player(
                     player,
                     &format!("&6[SW]&r &aUpdated Waystone &f{}&a.", ws.name),
@@ -1329,7 +1467,7 @@ pub async fn handle_bedrock_form_response(
 
 /// Refreshes a single waystone's floating TextDisplay nameplate in the world.
 pub async fn refresh_waystone_nameplate(runtime: &Arc<Runtime>, ws: &Waystone) {
-    let enabled = runtime
+    let global_enabled = runtime
         .service
         .lock()
         .map(|s| s.config().general.display_nameplates)
@@ -1337,9 +1475,48 @@ pub async fn refresh_waystone_nameplate(runtime: &Arc<Runtime>, ws: &Waystone) {
     let Some(world) = monument::find_world(&runtime.server, &ws.pos.coord.world) else {
         return;
     };
-    let np = monument::sync_nameplate(&world, ws, enabled).await;
+    let np = monument::sync_nameplate(&world, ws, global_enabled && ws.show_hologram).await;
     if let Ok(mut svc) = runtime.service.lock() {
         let _ = svc.set_nameplate_uuid(ws.id, np);
+    }
+}
+
+/// Refreshes a single Warp Plate's floating TextDisplay nameplate in the world.
+pub async fn refresh_warp_plate_nameplate(runtime: &Arc<Runtime>, plate: &WarpPlate) {
+    let (global_enabled, target_name) = runtime
+        .service
+        .lock()
+        .map(|s| {
+            let target = plate
+                .target_waystone
+                .and_then(|id| s.get_waystone(id).map(|w| w.name.clone()));
+            (s.config().general.display_warp_plate_nameplates, target)
+        })
+        .unwrap_or((true, None));
+    let Some(world) = monument::find_world(&runtime.server, &plate.pos.coord.world) else {
+        return;
+    };
+    let np = monument::sync_warp_plate_nameplate(
+        &world,
+        plate,
+        target_name.as_deref(),
+        global_enabled && plate.show_hologram,
+    )
+    .await;
+    if let Ok(mut svc) = runtime.service.lock() {
+        let _ = svc.set_warp_plate_nameplate_uuid(plate.id, np);
+    }
+}
+
+/// Refreshes the floating holograms of all Warp Plates currently linked to `waystone_id`.
+pub async fn refresh_plates_targeting_waystone(runtime: &Arc<Runtime>, waystone_id: Uuid) {
+    let plates = runtime
+        .service
+        .lock()
+        .map(|s| s.warp_plates_targeting(waystone_id))
+        .unwrap_or_default();
+    for plate in plates {
+        refresh_warp_plate_nameplate(runtime, &plate).await;
     }
 }
 

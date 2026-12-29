@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::model::{
-    BlockCoord, DimensionPos, PlayerProfile, StoreSnapshot, Visibility, WarpPlate, Waystone,
-    WaystoneVariant, sanitize_name,
+    BlockCoord, DimensionPos, PlayerProfile, StoreSnapshot, Visibility, WarpPlate,
+    WarpPlateVariant, Waystone, WaystoneVariant, sanitize_name,
 };
 use crate::storage;
 
@@ -216,6 +216,12 @@ impl WaystoneService {
             .find(|ws| ws.name.eq_ignore_ascii_case(needle))
     }
 
+    /// Looks up a warp plate by UUID.
+    #[must_use]
+    pub fn get_warp_plate(&self, id: Uuid) -> Option<&WarpPlate> {
+        self.snapshot.warp_plates.get(&id)
+    }
+
     /// Looks up a warp plate at `coord`.
     #[must_use]
     pub fn warp_plate_at(&self, coord: &BlockCoord) -> Option<&WarpPlate> {
@@ -223,6 +229,27 @@ impl WaystoneService {
             .warp_plates
             .values()
             .find(|p| &p.pos.coord == coord)
+    }
+
+    /// Looks up a warp plate by case-insensitive exact name.
+    #[must_use]
+    pub fn warp_plate_by_name(&self, name: &str) -> Option<&WarpPlate> {
+        let needle = name.trim();
+        self.snapshot
+            .warp_plates
+            .values()
+            .find(|p| p.name.eq_ignore_ascii_case(needle))
+    }
+
+    /// Returns all warp plates currently linked to `waystone_id`.
+    #[must_use]
+    pub fn warp_plates_targeting(&self, waystone_id: Uuid) -> Vec<WarpPlate> {
+        self.snapshot
+            .warp_plates
+            .values()
+            .filter(|p| p.target_waystone == Some(waystone_id))
+            .cloned()
+            .collect()
     }
 
     /// Looks up a player profile if present.
@@ -359,6 +386,7 @@ impl WaystoneService {
             protected: self.config.general.default_protected,
             shared_with: Vec::new(),
             created_at: req.now_epoch,
+            show_hologram: true,
             nameplate_entity_uuid: None,
             uses: 0,
         };
@@ -398,10 +426,34 @@ impl WaystoneService {
         Ok(())
     }
 
-    /// Returns whether `player_uuid` can edit attributes (rename, visibility, protection, sharing).
+    /// Records the active floating `TextDisplay` entity UUID for a warp plate.
+    pub fn set_warp_plate_nameplate_uuid(
+        &mut self,
+        id: Uuid,
+        entity_uuid: Option<Uuid>,
+    ) -> Result<()> {
+        let plate = self
+            .snapshot
+            .warp_plates
+            .get_mut(&id)
+            .ok_or(Error::WarpPlateNotFound)?;
+        if plate.nameplate_entity_uuid != entity_uuid {
+            plate.nameplate_entity_uuid = entity_uuid;
+            self.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether `player_uuid` can edit attributes (rename, visibility, protection, sharing, hologram).
     #[must_use]
     pub fn can_edit(&self, ws: &Waystone, player_uuid: Uuid, is_manager: bool) -> bool {
         is_manager || ws.owner_uuid == Some(player_uuid)
+    }
+
+    /// Returns whether `player_uuid` can edit/link/toggle a Warp Plate.
+    #[must_use]
+    pub fn can_edit_plate(&self, plate: &WarpPlate, player_uuid: Uuid, is_manager: bool) -> bool {
+        is_manager || plate.owner_uuid == Some(player_uuid)
     }
 
     /// Returns whether `player_uuid` is allowed to break/remove `ws`.
@@ -850,6 +902,68 @@ impl WaystoneService {
         Ok(updated)
     }
 
+    /// Updates whether a waystone displays its floating hologram.
+    pub fn set_show_hologram(
+        &mut self,
+        id: Uuid,
+        actor_uuid: Option<Uuid>,
+        is_manager: bool,
+        show: bool,
+    ) -> Result<Waystone> {
+        let current = self
+            .snapshot
+            .waystones
+            .get(&id)
+            .ok_or(Error::WaystoneNotFound)?;
+        if let Some(actor) = actor_uuid
+            && !self.can_edit(current, actor, is_manager)
+        {
+            return Err(Error::AccessDenied(
+                "only the waystone owner or a manager can toggle its hologram".to_owned(),
+            ));
+        }
+        let ws = self
+            .snapshot
+            .waystones
+            .get_mut(&id)
+            .ok_or(Error::WaystoneNotFound)?;
+        ws.show_hologram = show;
+        let updated = ws.clone();
+        self.commit()?;
+        Ok(updated)
+    }
+
+    /// Updates whether a warp plate displays its floating hologram.
+    pub fn set_warp_plate_show_hologram(
+        &mut self,
+        id: Uuid,
+        actor_uuid: Option<Uuid>,
+        is_manager: bool,
+        show: bool,
+    ) -> Result<WarpPlate> {
+        let current = self
+            .snapshot
+            .warp_plates
+            .get(&id)
+            .ok_or(Error::WarpPlateNotFound)?;
+        if let Some(actor) = actor_uuid
+            && !self.can_edit_plate(current, actor, is_manager)
+        {
+            return Err(Error::AccessDenied(
+                "only the warp plate owner or a manager can toggle its hologram".to_owned(),
+            ));
+        }
+        let plate = self
+            .snapshot
+            .warp_plates
+            .get_mut(&id)
+            .ok_or(Error::WarpPlateNotFound)?;
+        plate.show_hologram = show;
+        let updated = plate.clone();
+        self.commit()?;
+        Ok(updated)
+    }
+
     /// Adds a player username to a waystone's `shared_with` list (case-insensitive deduplication).
     pub fn share_add(
         &mut self,
@@ -1129,6 +1243,7 @@ impl WaystoneService {
     pub fn place_warp_plate(
         &mut self,
         pos: DimensionPos,
+        variant: WarpPlateVariant,
         owner_uuid: Option<Uuid>,
         owner_name: String,
         name: Option<String>,
@@ -1167,11 +1282,14 @@ impl WaystoneService {
         let plate = WarpPlate {
             id,
             name: clean_name,
+            variant,
             pos,
             owner_uuid,
             owner_name,
             target_waystone: None,
             protected: self.config.general.default_protected,
+            show_hologram: true,
+            nameplate_entity_uuid: None,
             created_at: now_epoch,
         };
         self.snapshot.warp_plates.insert(id, plate.clone());
@@ -1495,6 +1613,7 @@ mod tests {
             let plate = svc
                 .place_warp_plate(
                     DimensionPos::new("minecraft:overworld", 50, 64, 50, 90.0),
+                    WarpPlateVariant::Gold,
                     Some(alice),
                     "Alice".to_owned(),
                     Some("Hub Pad".to_owned()),
@@ -1503,6 +1622,8 @@ mod tests {
                     1_000,
                 )
                 .expect("plate");
+            assert_eq!(plate.variant, WarpPlateVariant::Gold);
+            assert!(plate.show_hologram);
             svc.link_warp_plate(plate.id, a.id, Some(alice), false)
                 .expect("link");
             assert!(svc.is_explosion_protected(&plate.pos.coord));
@@ -1579,6 +1700,7 @@ mod tests {
         let _p1 = svc
             .place_warp_plate(
                 DimensionPos::new("minecraft:overworld", 10, 64, 10, 0.0),
+                WarpPlateVariant::Blackstone,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1590,6 +1712,7 @@ mod tests {
         let err = svc
             .place_warp_plate(
                 DimensionPos::new("minecraft:overworld", 12, 64, 10, 0.0),
+                WarpPlateVariant::Oak,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1603,6 +1726,7 @@ mod tests {
         assert!(
             svc.place_warp_plate(
                 DimensionPos::new("minecraft:overworld", 14, 64, 10, 0.0),
+                WarpPlateVariant::Stone,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1615,6 +1739,7 @@ mod tests {
         assert!(
             svc.place_warp_plate(
                 DimensionPos::new("minecraft:overworld", 16, 64, 10, 0.0),
+                WarpPlateVariant::Warped,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1750,6 +1875,71 @@ mod tests {
             .remove_waystone_by_command(secret.id, Some(mod_user), true)
             .expect("manager remote remove allowed");
         assert_eq!(removed.name, "SecretVault");
+    }
+
+    #[test]
+    fn hologram_toggles_and_legacy_warp_plate_deserialization() {
+        let (_dir, mut svc) = test_service(Config::default());
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+
+        let ws = svc
+            .place_waystone(place_req(Some("HoloGate"), 0, alice, "Alice"))
+            .expect("ws");
+        assert!(ws.show_hologram);
+        assert!(
+            svc.set_show_hologram(ws.id, Some(bob), false, false)
+                .is_err()
+        );
+        let ws = svc
+            .set_show_hologram(ws.id, Some(alice), false, false)
+            .expect("hide ws holo");
+        assert!(!ws.show_hologram);
+        let ws = svc
+            .set_show_hologram(ws.id, Some(bob), true, true)
+            .expect("manager show ws holo");
+        assert!(ws.show_hologram);
+
+        let plate = svc
+            .place_warp_plate(
+                DimensionPos::new("minecraft:overworld", 10, 64, 10, 0.0),
+                WarpPlateVariant::Crimson,
+                Some(alice),
+                "Alice".to_owned(),
+                Some("Crimson Pad".to_owned()),
+                false,
+                false,
+                1_000,
+            )
+            .expect("plate");
+        assert!(plate.show_hologram);
+        assert!(
+            svc.set_warp_plate_show_hologram(plate.id, Some(bob), false, false)
+                .is_err()
+        );
+        let plate = svc
+            .set_warp_plate_show_hologram(plate.id, Some(alice), false, false)
+            .expect("hide plate holo");
+        assert!(!plate.show_hologram);
+        svc.link_warp_plate(plate.id, ws.id, Some(alice), false)
+            .expect("link");
+        assert_eq!(svc.warp_plates_targeting(ws.id).len(), 1);
+
+        // Legacy WarpPlate JSON lacking variant / show_hologram / nameplate_entity_uuid deserializes cleanly.
+        let legacy_json = r#"{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "name": "Old Pad",
+            "pos": { "coord": { "world": "minecraft:overworld", "x": 1, "y": 64, "z": 1 }, "yaw": 0.0 },
+            "owner_uuid": null,
+            "owner_name": "console",
+            "target_waystone": null,
+            "protected": true,
+            "created_at": 100
+        }"#;
+        let legacy: WarpPlate = serde_json::from_str(legacy_json).expect("legacy parse");
+        assert_eq!(legacy.variant, WarpPlateVariant::Blackstone);
+        assert!(legacy.show_hologram);
+        assert_eq!(legacy.nameplate_entity_uuid, None);
     }
 
     #[test]

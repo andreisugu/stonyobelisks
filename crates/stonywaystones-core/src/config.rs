@@ -85,6 +85,8 @@ pub struct GeneralConfig {
     pub default_protected: bool,
     /// Spawn a floating `TextDisplay` nameplate above each placed waystone.
     pub display_nameplates: bool,
+    /// Spawn a floating `TextDisplay` nameplate above each placed warp plate.
+    pub display_warp_plate_nameplates: bool,
     /// Show destination block coordinates in the waystone GUI and list output.
     pub show_coordinates_in_gui: bool,
     /// Sort global/public waystones ahead of discovered/private ones in the GUI.
@@ -103,6 +105,7 @@ impl Default for GeneralConfig {
             default_visibility: Visibility::Discoverable,
             default_protected: true,
             display_nameplates: true,
+            display_warp_plate_nameplates: true,
             show_coordinates_in_gui: true,
             public_first_in_gui: true,
             auto_discover_on_place: true,
@@ -290,6 +293,8 @@ default_visibility = "discoverable"
 default_protected = true
 # Display floating TextDisplay nameplates above placed waystones.
 display_nameplates = true
+# Display floating TextDisplay nameplates above placed warp plates.
+display_warp_plate_nameplates = true
 # Show X/Y/Z coordinates in GUI tooltips and `/ws list`.
 show_coordinates_in_gui = true
 # List global/public waystones ahead of discovered/private ones.

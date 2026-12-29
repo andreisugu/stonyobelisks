@@ -826,18 +826,24 @@ impl Runtime {
         }
     }
 
-    /// Rebuilds all physical Waystone monuments, TextDisplay nameplates, and Warp Plate blocks.
+    /// Rebuilds all physical Waystone monuments, TextDisplay nameplates, and Warp Plate blocks/holograms.
     ///
     /// Returns `(waystones_rebuilt, warp_plates_rebuilt, skipped_unloaded)`.
     pub async fn rebuild_all_monuments(&self) -> (usize, usize, usize) {
-        let (waystones, plates, display_nameplates) = {
+        let (waystones, plates, ws_names, display_nameplates, display_plate_nameplates) = {
             let Ok(svc) = self.service.lock() else {
                 return (0, 0, 0);
             };
+            let ws_names: HashMap<Uuid, String> = svc
+                .all_waystones()
+                .map(|w| (w.id, w.name.clone()))
+                .collect();
             (
                 svc.all_waystones().cloned().collect::<Vec<_>>(),
                 svc.all_warp_plates().cloned().collect::<Vec<_>>(),
+                ws_names,
                 svc.config().general.display_nameplates,
+                svc.config().general.display_warp_plate_nameplates,
             )
         };
 
@@ -850,7 +856,8 @@ impl Runtime {
                 continue;
             };
             monument::build_monument_blocks(&world, &ws).await;
-            let new_np = monument::sync_nameplate(&world, &ws, display_nameplates).await;
+            let show = display_nameplates && ws.show_hologram;
+            let new_np = monument::sync_nameplate(&world, &ws, show).await;
             if let Ok(mut svc) = self.service.lock() {
                 let _ = svc.set_nameplate_uuid(ws.id, new_np);
             }
@@ -861,14 +868,16 @@ impl Runtime {
                 skipped += 1;
                 continue;
             };
-            let _ = world
-                .set_block_by_name(
-                    monument::to_block_pos(&plate.pos.coord),
-                    "minecraft:polished_blackstone_pressure_plate".to_owned(),
-                    pumpkin_plugin_api::world::BlockFlags::NOTIFY_NEIGHBORS
-                        | pumpkin_plugin_api::world::BlockFlags::NOTIFY_LISTENERS,
-                )
-                .await;
+            monument::build_warp_plate_block(&world, &plate).await;
+            let target_name = plate
+                .target_waystone
+                .and_then(|id| ws_names.get(&id).map(String::as_str));
+            let show = display_plate_nameplates && plate.show_hologram;
+            let new_np =
+                monument::sync_warp_plate_nameplate(&world, &plate, target_name, show).await;
+            if let Ok(mut svc) = self.service.lock() {
+                let _ = svc.set_warp_plate_nameplate_uuid(plate.id, new_np);
+            }
             rebuilt_plates += 1;
         }
         (rebuilt_ws, rebuilt_plates, skipped)
