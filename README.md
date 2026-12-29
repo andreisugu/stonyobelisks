@@ -37,6 +37,7 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 | `/ws forget <name>` | Forget a discovered Waystone |
 | `/ws reorder <name> <up\|down\|top>` | Customize your personal Waystone order |
 | `/ws rename "<waystone>" "<new-name>"` | Rename a Waystone you own |
+| `/ws icon "<waystone>" [item\|reset]` | Set or reset a Waystone's GUI icon (or drag any item onto it in the GUI!) |
 | `/ws visibility "<waystone>" <discoverable\|public\|private>` | Change Waystone visibility |
 | `/ws protect "<waystone>" <on\|off>` | Toggle break & explosion protection |
 | `/ws share "<waystone>" <add\|remove\|list> [player]` | Manage private share list |

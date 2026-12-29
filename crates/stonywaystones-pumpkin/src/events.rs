@@ -298,13 +298,14 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
             ev.block_pos.z,
         );
 
-        let (found_ws, found_plate) = {
+        let (found_ws, found_plate, plate_above) = {
             let Ok(svc) = self.runtime.service.lock() else {
                 return;
             };
             (
                 svc.waystone_at(&coord).cloned(),
                 svc.warp_plate_at(&coord).cloned(),
+                svc.warp_plate_at(&coord.above()).cloned(),
             )
         };
 
@@ -428,11 +429,67 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     let _ = event.set(ev);
                 }
             }
+            return;
+        }
+
+        if let Some(plate) = plate_above {
+            let (actor_uuid, is_manager, is_creative) = match ev.player {
+                Some(ref p) => (
+                    Some(Runtime::uuid_of(p)),
+                    self.runtime.is_manager(p).await,
+                    p.get_gamemode() == GameMode::Creative,
+                ),
+                None => (None, false, false),
+            };
+            let allowed = is_manager
+                || !plate.protected
+                || actor_uuid.is_some_and(|u| plate.owner_uuid == Some(u));
+            if !allowed {
+                if let Some(ref p) = ev.player {
+                    Runtime::send_player(
+                        p,
+                        "&6[SW]&r &cYou cannot break the block beneath a protected Warp Plate.",
+                    );
+                }
+                ev.cancelled = true;
+                let _ = event.set(ev);
+                return;
+            }
+            let remove_res = {
+                let Ok(mut svc) = self.runtime.service.lock() else {
+                    return;
+                };
+                svc.remove_warp_plate(plate.id, actor_uuid, is_manager)
+            };
+            if let Ok(removed) = remove_res {
+                monument::clear_warp_plate_block(&ev.target_world, &removed).await;
+                if !is_creative {
+                    let drop = items::build_item(TravelItemKind::WarpPlate, 1).await;
+                    let drop_pos: Position = (
+                        f64::from(removed.pos.coord.x) + 0.5,
+                        f64::from(removed.pos.coord.y) + 0.3,
+                        f64::from(removed.pos.coord.z) + 0.5,
+                    );
+                    let _ = ev
+                        .target_world
+                        .spawn_item_with_uuid(
+                            drop_pos,
+                            drop,
+                            monument::to_wit_uuid(Uuid::new_v4()),
+                            0.0,
+                            0.0,
+                        )
+                        .await;
+                }
+                if let Some(ref p) = ev.player {
+                    Runtime::send_player(p, &format!("&6[SW]&r &eRemoved &f{}&e.", removed.name));
+                }
+            }
         }
     }
 }
 
-/// Cleans up unprotected waystones destroyed by non-player world mechanics.
+/// Cleans up unprotected waystones and warp plates destroyed by non-player world mechanics.
 pub struct OnBlockDestroy {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -447,18 +504,30 @@ impl EventHandler<BlockDestroyEvent> for OnBlockDestroy {
             ev.block_pos.y,
             ev.block_pos.z,
         );
-        let unprotected = {
+        let (unprotected_ws, unprotected_plate) = {
             let Ok(svc) = self.runtime.service.lock() else {
                 return;
             };
-            svc.waystone_at(&coord).filter(|w| !w.protected).cloned()
+            let ws = svc.waystone_at(&coord).filter(|w| !w.protected).cloned();
+            let plate = svc
+                .warp_plate_at(&coord)
+                .or_else(|| svc.warp_plate_at(&coord.above()))
+                .filter(|p| !p.protected)
+                .cloned();
+            (ws, plate)
         };
-        if let Some(ws) = unprotected {
+        if let Some(ws) = unprotected_ws {
             if let Ok(mut svc) = self.runtime.service.lock() {
                 let _ = svc.remove_waystone(ws.id, None, true);
             }
             monument::remove_nameplate(&ev.target_world, &ws);
             monument::clear_monument_blocks(&ev.target_world, &ws).await;
+        }
+        if let Some(plate) = unprotected_plate {
+            if let Ok(mut svc) = self.runtime.service.lock() {
+                let _ = svc.remove_warp_plate(plate.id, None, true);
+            }
+            monument::clear_warp_plate_block(&ev.target_world, &plate).await;
         }
     }
 }

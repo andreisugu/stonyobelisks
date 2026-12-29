@@ -23,6 +23,8 @@ pub const SLOTS_PER_PAGE: usize = 27;
 // Symmetrical toolbar slot indices on row 4 (slots 27..36)
 /// Previous page button slot.
 pub const SLOT_PREV: u32 = 27;
+/// Current waystone custom icon button slot (owners/managers).
+pub const SLOT_ICON: u32 = 28;
 /// Current waystone visibility toggle slot (owners/managers).
 pub const SLOT_VISIBILITY: u32 = 29;
 /// Current waystone protection toggle slot (owners/managers).
@@ -206,6 +208,19 @@ pub async fn open_java_chest_gui(
         && can_manage_source
         && linking_plate.is_none()
     {
+        let icon_btn = build_button(
+            &src.icon_item,
+            "&aWaystone Icon",
+            &[
+                &format!("&7Current: &f{}", src.icon_item),
+                "&ePick up an item from your inventory",
+                "&eand click here to set this Waystone's icon.",
+                "&7Right-click (empty hand) to reset icon.",
+            ],
+        )
+        .await;
+        gui.set_item(SLOT_ICON, icon_btn).await;
+
         if can_edit_visibility {
             let (vis_mat, vis_color) = match src.visibility {
                 Visibility::Public => ("minecraft:ender_eye", "&a"),
@@ -310,8 +325,16 @@ pub async fn open_java_chest_gui(
         guis.insert(player_uuid, new_session.clone());
     }
 
+    // Safely return any real item held on the player's cursor before replacing the screen so
+    // drag-and-replace icon changes never lose or duplicate items.
+    let inv = player.get_inventory();
+    if let Some(carried) = inv.get_cursor_item() {
+        inv.set_cursor_item(None).await;
+        let _ = inv.give_item(carried, true).await;
+    }
+
     player.open_gui(gui).await;
-    player.get_inventory().set_cursor_item(None).await;
+    inv.set_cursor_item(None).await;
 
     if let Ok(mut guis) = runtime.guis.lock() {
         guis.insert(player_uuid, new_session);
@@ -342,6 +365,13 @@ pub async fn handle_gui_click(
     if raw_slot < 0 {
         return true;
     }
+    // Allow ONLY plain left-click inside the player's own bottom inventory (slots >= 36) so
+    // players can pick up/put back an item to drag onto a Waystone icon slot.
+    // Every other click type (shift-click, drop, number-key, double-click, right-click) is
+    // cancelled to keep the Chest GUI 100% tamper-proof.
+    if raw_slot >= 36 {
+        return click_type != ClickType::Left;
+    }
     let slot = raw_slot as u32;
     let is_plain_left = click_type == ClickType::Left;
     let is_plain_right = click_type == ClickType::Right;
@@ -351,8 +381,45 @@ pub async fn handle_gui_click(
         return true;
     }
 
+    let carried = player.get_inventory().get_cursor_item();
+
     if (slot as usize) < session.slot_targets.len() {
         let target_id = session.slot_targets[slot as usize];
+
+        // Drag-and-replace icon on a destination Waystone slot when carrying a real item.
+        if is_plain_left && let Some(cur) = carried {
+            let is_manager = runtime.is_manager(player).await;
+            let icon_key = cur.get_registry_key().await;
+            let res = {
+                let Ok(mut svc) = runtime.service.lock() else {
+                    return true;
+                };
+                svc.set_icon(target_id, Some(player_uuid), is_manager, &icon_key)
+            };
+            match res {
+                Ok(ws) => {
+                    Runtime::send_actionbar(
+                        player,
+                        &format!("&aUpdated icon for &f{}&a!", ws.name),
+                    );
+                    open_java_chest_gui(
+                        runtime,
+                        player,
+                        session.source_waystone,
+                        session.linking_plate,
+                        session.used_warp_stone,
+                        session.used_warp_scroll,
+                        session.page,
+                    )
+                    .await;
+                }
+                Err(_) => Runtime::send_player(
+                    player,
+                    "&6[SW]&r &cOnly the owner or a manager can change this Waystone's icon.",
+                ),
+            }
+            return true;
+        }
 
         if let Some(plate_id) = session.linking_plate {
             if !is_plain_left {
@@ -438,6 +505,101 @@ pub async fn handle_gui_click(
                 player,
                 &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
             ),
+        }
+        return true;
+    }
+
+    // Handle SLOT_ICON right-click reset before restricting remaining toolbar slots to left-click.
+    if slot == SLOT_ICON && session.can_manage_source && session.linking_plate.is_none() {
+        if let Some(src_id) = session.source_waystone {
+            if is_plain_right && carried.is_none() {
+                let is_manager = runtime.is_manager(player).await;
+                let reset_target = {
+                    let Ok(svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    let Some(ws) = svc.get_waystone(src_id) else {
+                        return true;
+                    };
+                    let use_pedestal = svc.config().general.pedestal_block_icon;
+                    let pedestal = if use_pedestal {
+                        monument::find_world(&runtime.server, &ws.pos.coord.world)
+                            .and_then(|w| monument::detect_pedestal_icon(&w, &ws.pos.coord))
+                    } else {
+                        None
+                    };
+                    pedestal.unwrap_or_else(|| ws.variant.item_material().to_owned())
+                };
+                let res = {
+                    let Ok(mut svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    svc.set_icon(src_id, Some(player_uuid), is_manager, &reset_target)
+                };
+                match res {
+                    Ok(ws) => {
+                        Runtime::send_actionbar(
+                            player,
+                            &format!("&eReset icon for &f{}&e.", ws.name),
+                        );
+                        open_java_chest_gui(
+                            runtime,
+                            player,
+                            session.source_waystone,
+                            None,
+                            session.used_warp_stone,
+                            session.used_warp_scroll,
+                            session.page,
+                        )
+                        .await;
+                    }
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
+                }
+                return true;
+            }
+            if is_plain_left {
+                if let Some(cur) = carried {
+                    let is_manager = runtime.is_manager(player).await;
+                    let icon_key = cur.get_registry_key().await;
+                    let res = {
+                        let Ok(mut svc) = runtime.service.lock() else {
+                            return true;
+                        };
+                        svc.set_icon(src_id, Some(player_uuid), is_manager, &icon_key)
+                    };
+                    match res {
+                        Ok(ws) => {
+                            Runtime::send_actionbar(
+                                player,
+                                &format!("&aUpdated icon for &f{}&a!", ws.name),
+                            );
+                            open_java_chest_gui(
+                                runtime,
+                                player,
+                                session.source_waystone,
+                                None,
+                                session.used_warp_stone,
+                                session.used_warp_scroll,
+                                session.page,
+                            )
+                            .await;
+                        }
+                        Err(err) => Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        ),
+                    }
+                } else {
+                    Runtime::send_actionbar(
+                        player,
+                        "&ePick up an item from your inventory and click here to set the icon.",
+                    );
+                }
+                return true;
+            }
         }
         return true;
     }

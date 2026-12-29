@@ -738,19 +738,23 @@ impl Runtime {
         }
     }
 
-    /// Rebuilds all physical monument blocks and TextDisplay nameplates from the database.
-    pub async fn rebuild_all_monuments(&self) -> (usize, usize) {
-        let (waystones, display_nameplates) = {
+    /// Rebuilds all physical Waystone monuments, TextDisplay nameplates, and Warp Plate blocks.
+    ///
+    /// Returns `(waystones_rebuilt, warp_plates_rebuilt, skipped_unloaded)`.
+    pub async fn rebuild_all_monuments(&self) -> (usize, usize, usize) {
+        let (waystones, plates, display_nameplates) = {
             let Ok(svc) = self.service.lock() else {
-                return (0, 0);
+                return (0, 0, 0);
             };
             (
                 svc.all_waystones().cloned().collect::<Vec<_>>(),
+                svc.all_warp_plates().cloned().collect::<Vec<_>>(),
                 svc.config().general.display_nameplates,
             )
         };
 
-        let mut rebuilt = 0usize;
+        let mut rebuilt_ws = 0usize;
+        let mut rebuilt_plates = 0usize;
         let mut skipped = 0usize;
         for ws in waystones {
             let Some(world) = monument::find_world(&self.server, &ws.pos.coord.world) else {
@@ -762,9 +766,24 @@ impl Runtime {
             if let Ok(mut svc) = self.service.lock() {
                 let _ = svc.set_nameplate_uuid(ws.id, new_np);
             }
-            rebuilt += 1;
+            rebuilt_ws += 1;
         }
-        (rebuilt, skipped)
+        for plate in plates {
+            let Some(world) = monument::find_world(&self.server, &plate.pos.coord.world) else {
+                skipped += 1;
+                continue;
+            };
+            let _ = world
+                .set_block_by_name(
+                    monument::to_block_pos(&plate.pos.coord),
+                    "minecraft:polished_blackstone_pressure_plate".to_owned(),
+                    pumpkin_plugin_api::world::BlockFlags::NOTIFY_NEIGHBORS
+                        | pumpkin_plugin_api::world::BlockFlags::NOTIFY_LISTENERS,
+                )
+                .await;
+            rebuilt_plates += 1;
+        }
+        (rebuilt_ws, rebuilt_plates, skipped)
     }
 }
 

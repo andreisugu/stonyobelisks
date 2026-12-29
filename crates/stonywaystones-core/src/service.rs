@@ -777,6 +777,48 @@ impl WaystoneService {
         Ok(updated)
     }
 
+    /// Updates a waystone's GUI icon item registry key (normalizes `minecraft:` prefix).
+    pub fn set_icon(
+        &mut self,
+        id: Uuid,
+        actor_uuid: Option<Uuid>,
+        is_manager: bool,
+        icon_item: &str,
+    ) -> Result<Waystone> {
+        let trimmed = icon_item.trim().to_ascii_lowercase();
+        if trimmed.is_empty() || trimmed == "air" || trimmed == "minecraft:air" {
+            return Err(Error::InvalidName(
+                "icon item cannot be empty or air".to_owned(),
+            ));
+        }
+        let normalized = if trimmed.contains(':') {
+            trimmed
+        } else {
+            format!("minecraft:{trimmed}")
+        };
+        let current = self
+            .snapshot
+            .waystones
+            .get(&id)
+            .ok_or(Error::WaystoneNotFound)?;
+        if let Some(actor) = actor_uuid
+            && !self.can_edit(current, actor, is_manager)
+        {
+            return Err(Error::AccessDenied(
+                "only the waystone owner or a manager can change its icon".to_owned(),
+            ));
+        }
+        let ws = self
+            .snapshot
+            .waystones
+            .get_mut(&id)
+            .ok_or(Error::WaystoneNotFound)?;
+        ws.icon_item = normalized;
+        let updated = ws.clone();
+        self.commit()?;
+        Ok(updated)
+    }
+
     /// Updates a waystone's protection flag.
     pub fn set_protected(
         &mut self,
@@ -1552,6 +1594,37 @@ mod tests {
                 1_003,
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn set_icon_normalizes_validates_and_checks_ownership() {
+        let (_dir, mut svc) = test_service(Config::default());
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+
+        let ws = svc
+            .place_waystone(place_req(Some("Beacon Hub"), 0, alice, "Alice"))
+            .expect("place");
+
+        let updated = svc
+            .set_icon(ws.id, Some(alice), false, "beacon")
+            .expect("owner icon");
+        assert_eq!(updated.icon_item, "minecraft:beacon");
+
+        assert!(svc.set_icon(ws.id, Some(bob), false, "diamond").is_err());
+
+        let updated = svc
+            .set_icon(ws.id, Some(bob), true, "minecraft:emerald_block")
+            .expect("manager icon");
+        assert_eq!(updated.icon_item, "minecraft:emerald_block");
+
+        assert!(svc.set_icon(ws.id, Some(alice), false, "").is_err());
+        assert!(svc.set_icon(ws.id, Some(alice), false, "   ").is_err());
+        assert!(svc.set_icon(ws.id, Some(alice), false, "air").is_err());
+        assert!(
+            svc.set_icon(ws.id, Some(alice), false, "minecraft:air")
+                .is_err()
         );
     }
 

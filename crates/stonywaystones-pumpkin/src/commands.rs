@@ -89,6 +89,7 @@ impl CommandSuggestionHandler for WsSuggest {
                 "give",
                 "place",
                 "rename",
+                "icon",
                 "share",
                 "visibility",
                 "protect",
@@ -110,8 +111,8 @@ impl CommandSuggestionHandler for WsSuggest {
                     .into_iter()
                     .map(|p| p.get_name())
                     .collect(),
-                "warp" | "share" | "visibility" | "protect" | "hide" | "unhide" | "forget"
-                | "pin" | "reorder" | "remove" => {
+                "warp" | "icon" | "share" | "visibility" | "protect" | "hide" | "unhide"
+                | "forget" | "pin" | "reorder" | "remove" => {
                     visible_names_for_sender(&self.runtime, &sender).await
                 }
                 _ => Vec::new(),
@@ -145,6 +146,10 @@ impl CommandSuggestionHandler for WsSuggest {
                     .map(ToOwned::to_owned)
                     .collect(),
                 "reorder" => vec!["up", "down", "top"]
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                "icon" => vec!["hand", "reset"]
                     .into_iter()
                     .map(ToOwned::to_owned)
                     .collect(),
@@ -369,6 +374,12 @@ async fn dispatch(
             }
             cmd_rename(runtime, sender, &args[1..]).await;
         }
+        Some("icon") => {
+            if !require_use_perm(runtime, sender).await {
+                return;
+            }
+            cmd_icon(runtime, sender, &args[1..]).await;
+        }
         Some("visibility" | "vis") => cmd_visibility(runtime, sender, &args[1..]).await,
         Some("protect") => cmd_protect(runtime, sender, &args[1..]).await,
         Some("share") => cmd_share(runtime, sender, &args[1..]).await,
@@ -416,11 +427,11 @@ async fn dispatch(
                 );
                 return;
             }
-            let (rebuilt, skipped) = runtime.rebuild_all_monuments().await;
+            let (rebuilt_ws, rebuilt_plates, skipped) = runtime.rebuild_all_monuments().await;
             send(
                 sender,
                 &format!(
-                    "&6[SW]&r &aRebuilt &f{rebuilt}&a Waystone monument(s) &7({skipped} skipped in unloaded worlds)&a."
+                    "&6[SW]&r &aRebuilt &f{rebuilt_ws}&a Waystone monument(s) and &f{rebuilt_plates}&a Warp Plate(s) &7({skipped} skipped in unloaded worlds)&a."
                 ),
             );
         }
@@ -487,6 +498,10 @@ fn send_help(sender: &CommandSender, page: usize) {
         send(
             sender,
             "&b/ws rename <waystone> <new-name> &8- &7Rename a Waystone",
+        );
+        send(
+            sender,
+            "&b/ws icon <waystone> [item|reset] &8- &7Set or reset GUI icon",
         );
         send(
             sender,
@@ -812,6 +827,86 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
                 &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
             );
         }
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
+    }
+}
+
+async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    let Some(ws_name) = args.first() else {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws icon \"<waystone>\" [item|hand|reset]",
+        );
+        return;
+    };
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(runtime, sender).await;
+    let mode = args.get(1).map(|s| s.trim().to_ascii_lowercase());
+
+    let icon_key = match mode.as_deref() {
+        None | Some("hand") => {
+            let Some(player) = sender.as_player() else {
+                send(
+                    sender,
+                    "&6[SW]&r &cConsole must pass an explicit item ID or 'reset'.",
+                );
+                return;
+            };
+            let Some(held) = player.get_inventory().get_main_hand() else {
+                send(
+                    sender,
+                    "&6[SW]&r &cHold an item in your main hand, or specify an item ID / 'reset'.",
+                );
+                return;
+            };
+            held.get_registry_key().await
+        }
+        Some("reset") => {
+            let ws_opt = runtime
+                .service
+                .lock()
+                .ok()
+                .and_then(|s| s.waystone_by_name(ws_name).cloned());
+            let Some(ws) = ws_opt else {
+                send(sender, "&6[SW]&r &cWaystone not found.");
+                return;
+            };
+            let use_pedestal = runtime
+                .service
+                .lock()
+                .map(|s| s.config().general.pedestal_block_icon)
+                .unwrap_or(true);
+            let pedestal = if use_pedestal {
+                monument::find_world(&runtime.server, &ws.pos.coord.world)
+                    .and_then(|w| monument::detect_pedestal_icon(&w, &ws.pos.coord))
+            } else {
+                None
+            };
+            pedestal.unwrap_or_else(|| ws.variant.item_material().to_owned())
+        }
+        Some(explicit) => explicit.to_owned(),
+    };
+
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(ws_name).map(|w| w.id) {
+            Some(id) => svc.set_icon(id, actor, is_manager, &icon_key),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(ws) => send(
+            sender,
+            &format!(
+                "&6[SW]&r &aUpdated icon for &f{}&a to &f{}&a.",
+                ws.name, ws.icon_item
+            ),
+        ),
         Err(err) => send(
             sender,
             &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
@@ -1255,7 +1350,7 @@ async fn cmd_reload(runtime: &Arc<Runtime>, sender: &CommandSender) {
     if let Ok(mut svc) = runtime.service.lock() {
         svc.set_config(cfg);
     }
-    let (rebuilt, _) = runtime.rebuild_all_monuments().await;
+    let (rebuilt, _, _) = runtime.rebuild_all_monuments().await;
     send(
         sender,
         &format!("&6[SW]&r &aReloaded config.toml and synced &f{rebuilt}&a Waystone nameplate(s)."),
