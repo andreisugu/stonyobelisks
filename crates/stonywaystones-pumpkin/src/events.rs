@@ -1317,6 +1317,14 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
             cds.insert(player_uuid, now);
         }
 
+        if !Runtime::has_perm_or_manager(&ev.player, USE_PERM).await {
+            Runtime::send_actionbar(
+                &ev.player,
+                "&cYou do not have permission to use Warp Plates.",
+            );
+            return;
+        }
+
         if let Err(err) = self
             .runtime
             .execute_warp_now(&ev.player, target_id, false, false)

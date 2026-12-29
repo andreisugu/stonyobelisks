@@ -49,13 +49,27 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 
 ## Permissions
 
-Works with Pumpkin's built-in permissions and auto-discovers in **StonyPerms**:
+Works with Pumpkin's built-in permissions and auto-discovers all **15** nodes in **StonyPerms**:
 
-- `stonywaystones:use` *(default: allow)* — use Waystones, travel items, and `/ws` travel commands
-- `stonywaystones:place` *(default: allow)* — place Waystones and Warp Plates
-- `stonywaystones:manage` *(default: op 3)* — manager override (see/edit/break all Waystones, `/ws give`, `/ws place`, implies all bypasses)
-- `stonywaystones:admin` *(default: op 3)* — full admin (`/ws reload`, `/ws rebuild`, implies `manage`)
-- `stonywaystones:bypass.cost` | `bypass.cooldown` | `bypass.dimension` | `bypass.combat` | `bypass.limit` *(default: op 2)*
+| Node | Default | Description |
+| :--- | :--- | :--- |
+| `stonywaystones:use` | `allow` | Physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal `/ws` commands (`help`, `info`, `list`, `pin`, `hide`, `unhide`, `forget`, `reorder`, `rename`, `remove`) |
+| `stonywaystones:place` | `allow` | Place craftable Waystones and Warp Plates |
+| `stonywaystones:edit.visibility` | `allow` | Change owned Waystone visibility (`Discoverable` ↔ `Private`) |
+| `stonywaystones:edit.protection` | `allow` | Toggle break & explosion protection on owned Waystones |
+| `stonywaystones:edit.share` | `allow` | Manage the private share list on owned Waystones |
+| `stonywaystones:visibility.public` | `op 2` | Set a Waystone to `Public` (global visibility) |
+| `stonywaystones:command.warp` | `op 2` | Warp anywhere via `/ws warp <name>` |
+| `stonywaystones:command.menu` | `op 2` | Open the Waystones GUI anywhere via `/ws menu` |
+| `stonywaystones:bypass.cost` | `op 2` | Bypass XP level warp costs |
+| `stonywaystones:bypass.cooldown` | `op 2` | Bypass warp cooldowns and warmups |
+| `stonywaystones:bypass.dimension` | `op 2` | Bypass cross-dimension rules and dimension blacklists |
+| `stonywaystones:bypass.combat` | `op 2` | Bypass combat-tag and nearby-monster checks |
+| `stonywaystones:bypass.limit` | `op 2` | Bypass per-player and server-wide placement limits |
+| `stonywaystones:manage` | `op 3` | Implies all 13 nodes above + `/ws give`, `/ws place`, manage/break any Waystone |
+| `stonywaystones:admin` | `op 3` | Implies `manage` + `/ws reload`, `/ws rebuild` |
+
+By default, survival players travel via physical Waystones, Warp Stones, Scrolls, and Warp Plates rather than `/ws warp` / `/ws menu`, and cycle owned Waystones between `Discoverable` and `Private`. Grant `stonywaystones:command.warp`, `stonywaystones:command.menu`, or `stonywaystones:visibility.public` to relax those defaults.
 
 ## Building & Testing
 

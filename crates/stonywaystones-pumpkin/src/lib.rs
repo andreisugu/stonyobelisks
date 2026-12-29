@@ -29,10 +29,22 @@ use crate::runtime::Runtime;
 /// Command aliases exposed by StonyWaystones.
 pub(crate) const COMMAND_NAMES: [&str; 3] = ["waystones", "ws", "stonywaystones"];
 
-/// Permission to open Waystones and warp.
+/// Permission to open physical Waystones, travel items, Warp Plates, and personal `/ws` commands.
 pub(crate) const USE_PERM: &str = "stonywaystones:use";
 /// Permission to place Waystones and Warp Plates.
 pub(crate) const PLACE_PERM: &str = "stonywaystones:place";
+/// Permission to change an owned Waystone's visibility (`Discoverable` ↔ `Private`).
+pub(crate) const EDIT_VISIBILITY_PERM: &str = "stonywaystones:edit.visibility";
+/// Permission to toggle an owned Waystone's break & explosion protection.
+pub(crate) const EDIT_PROTECTION_PERM: &str = "stonywaystones:edit.protection";
+/// Permission to manage an owned Waystone's private share list.
+pub(crate) const EDIT_SHARE_PERM: &str = "stonywaystones:edit.share";
+/// Permission to set a Waystone to `Public` (global server visibility).
+pub(crate) const VISIBILITY_PUBLIC_PERM: &str = "stonywaystones:visibility.public";
+/// Permission to warp anywhere via `/ws warp <name>`.
+pub(crate) const COMMAND_WARP_PERM: &str = "stonywaystones:command.warp";
+/// Permission to open the Waystones GUI anywhere via `/ws menu`.
+pub(crate) const COMMAND_MENU_PERM: &str = "stonywaystones:command.menu";
 /// Manager role: bypasses ownership, visibility, protection, limits, and travel restrictions.
 pub(crate) const MANAGE_PERM: &str = "stonywaystones:manage";
 /// Full administrative access (`/ws reload`, `/ws rebuild`, implies `manage`).
@@ -242,7 +254,7 @@ fn register_permissions(context: &Context) -> Result<()> {
     let perms = [
         (
             USE_PERM,
-            "Use Waystones, Warp Stones, Scrolls, and /ws travel commands",
+            "Use physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal /ws commands",
             PermissionDefault::Allow,
             Vec::new(),
         ),
@@ -250,6 +262,42 @@ fn register_permissions(context: &Context) -> Result<()> {
             PLACE_PERM,
             "Place craftable Waystones and Warp Plates",
             PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            EDIT_VISIBILITY_PERM,
+            "Change an owned Waystone's visibility (Discoverable <-> Private)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            EDIT_PROTECTION_PERM,
+            "Toggle break and explosion protection on owned Waystones",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            EDIT_SHARE_PERM,
+            "Manage the private share list on owned Waystones",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            VISIBILITY_PUBLIC_PERM,
+            "Set a Waystone to Public (global visibility)",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            COMMAND_WARP_PERM,
+            "Warp anywhere via /ws warp <name>",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            COMMAND_MENU_PERM,
+            "Open the Waystones GUI anywhere via /ws menu",
+            PermissionDefault::Op(PermissionLevel::Two),
             Vec::new(),
         ),
         (
@@ -293,6 +341,30 @@ fn register_permissions(context: &Context) -> Result<()> {
                 },
                 PermissionChild {
                     node: PLACE_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: EDIT_VISIBILITY_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: EDIT_PROTECTION_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: EDIT_SHARE_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: VISIBILITY_PUBLIC_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: COMMAND_WARP_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: COMMAND_MENU_PERM.to_owned(),
                     value: true,
                 },
                 PermissionChild {

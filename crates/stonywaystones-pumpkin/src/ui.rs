@@ -16,6 +16,7 @@ use crate::monument;
 use crate::runtime::{
     BedrockFormKind, BedrockSession, ChatPrompt, ChatPromptAction, GuiSession, Runtime,
 };
+use crate::{EDIT_PROTECTION_PERM, EDIT_SHARE_PERM, EDIT_VISIBILITY_PERM, VISIBILITY_PUBLIC_PERM};
 
 /// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
 pub const SLOTS_PER_PAGE: usize = 27;
@@ -83,6 +84,10 @@ pub async fn open_java_chest_gui(
     let player_uuid = Runtime::uuid_of(player);
     let player_name = player.get_name();
     let is_manager = Runtime::is_manager(player).await;
+    let can_edit_visibility = Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await;
+    let can_set_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
+    let can_edit_protection = Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await;
+    let can_edit_share = Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await;
     let bypass = Runtime::travel_bypass_for(player, used_warp_scroll).await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
@@ -200,38 +205,44 @@ pub async fn open_java_chest_gui(
         && can_manage_source
         && linking_plate.is_none()
     {
-        let (vis_mat, vis_color) = match src.visibility {
-            Visibility::Public => ("minecraft:ender_eye", "&a"),
-            Visibility::Discoverable => ("minecraft:compass", "&b"),
-            Visibility::Private => ("minecraft:iron_door", "&c"),
-        };
-        let vis_btn = build_button(
-            vis_mat,
-            &format!("&eVisibility: {vis_color}{}", src.visibility.label()),
-            &[
-                "&7Click to cycle:",
-                "&bDiscoverable &7-> &aPublic &7-> &cPrivate",
-            ],
-        )
-        .await;
-        gui.set_item(SLOT_VISIBILITY, vis_btn).await;
+        if can_edit_visibility {
+            let (vis_mat, vis_color) = match src.visibility {
+                Visibility::Public => ("minecraft:ender_eye", "&a"),
+                Visibility::Discoverable => ("minecraft:compass", "&b"),
+                Visibility::Private => ("minecraft:iron_door", "&c"),
+            };
+            let cycle_lore = if can_set_public {
+                "&bDiscoverable &7-> &aPublic &7-> &cPrivate"
+            } else {
+                "&bDiscoverable &7↔ &cPrivate"
+            };
+            let vis_btn = build_button(
+                vis_mat,
+                &format!("&eVisibility: {vis_color}{}", src.visibility.label()),
+                &["&7Click to cycle:", cycle_lore],
+            )
+            .await;
+            gui.set_item(SLOT_VISIBILITY, vis_btn).await;
+        }
 
-        let (prot_mat, prot_label) = if src.protected {
-            ("minecraft:shield", "&aProtected")
-        } else {
-            ("minecraft:barrier", "&cUnprotected")
-        };
-        let prot_btn = build_button(
-            prot_mat,
-            &format!("&eProtection: {prot_label}"),
-            &[
-                "&7When protected, only the owner or a manager",
-                "&7can break this waystone (and explosions cannot).",
-                "&eClick to toggle.",
-            ],
-        )
-        .await;
-        gui.set_item(SLOT_PROTECTION, prot_btn).await;
+        if can_edit_protection {
+            let (prot_mat, prot_label) = if src.protected {
+                ("minecraft:shield", "&aProtected")
+            } else {
+                ("minecraft:barrier", "&cUnprotected")
+            };
+            let prot_btn = build_button(
+                prot_mat,
+                &format!("&eProtection: {prot_label}"),
+                &[
+                    "&7When protected, only the owner or a manager",
+                    "&7can break this waystone (and explosions cannot).",
+                    "&eClick to toggle.",
+                ],
+            )
+            .await;
+            gui.set_item(SLOT_PROTECTION, prot_btn).await;
+        }
 
         let rename_btn = build_button(
             "minecraft:name_tag",
@@ -244,21 +255,23 @@ pub async fn open_java_chest_gui(
         .await;
         gui.set_item(SLOT_RENAME, rename_btn).await;
 
-        let share_summary = if src.shared_with.is_empty() {
-            "&7Shared with: &8(none)".to_owned()
-        } else {
-            format!("&7Shared with: &f{}", src.shared_with.join(", "))
-        };
-        let share_btn = build_button(
-            "minecraft:writable_book",
-            "&dManage Shared Players",
-            &[
-                &share_summary,
-                "&eClick and type &fplayer&e to add or &c-player&e to remove.",
-            ],
-        )
-        .await;
-        gui.set_item(SLOT_SHARE, share_btn).await;
+        if can_edit_share {
+            let share_summary = if src.shared_with.is_empty() {
+                "&7Shared with: &8(none)".to_owned()
+            } else {
+                format!("&7Shared with: &f{}", src.shared_with.join(", "))
+            };
+            let share_btn = build_button(
+                "minecraft:writable_book",
+                "&dManage Shared Players",
+                &[
+                    &share_summary,
+                    "&eClick and type &fplayer&e to add or &c-player&e to remove.",
+                ],
+            )
+            .await;
+            gui.set_item(SLOT_SHARE, share_btn).await;
+        }
     }
 
     let info_item = build_button(
@@ -282,6 +295,9 @@ pub async fn open_java_chest_gui(
         total_pages: slice.total_pages,
         slot_targets,
         can_manage_source,
+        can_edit_visibility,
+        can_edit_protection,
+        can_edit_share,
     };
 
     // Guard against `OnInventoryClose` fired by replacing an already-open screen:
@@ -455,17 +471,33 @@ pub async fn handle_gui_click(
             )
             .await;
         }
-        SLOT_VISIBILITY if session.can_manage_source => {
+        SLOT_VISIBILITY if session.can_manage_source && session.can_edit_visibility => {
             if let Some(src_id) = session.source_waystone {
+                if !Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await {
+                    Runtime::send_player(
+                        player,
+                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.visibility).",
+                    );
+                    return true;
+                }
                 let is_manager = Runtime::is_manager(player).await;
+                let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
                 let updated = {
                     let Ok(mut svc) = runtime.service.lock() else {
                         return true;
                     };
-                    let next = svc
+                    let current = svc
                         .get_waystone(src_id)
-                        .map(|w| w.visibility.next())
+                        .map(|w| w.visibility)
                         .unwrap_or(Visibility::Discoverable);
+                    let next = if can_public {
+                        current.next()
+                    } else {
+                        match current {
+                            Visibility::Discoverable | Visibility::Public => Visibility::Private,
+                            Visibility::Private => Visibility::Discoverable,
+                        }
+                    };
                     svc.set_visibility(src_id, Some(player_uuid), is_manager, next)
                 };
                 match updated {
@@ -493,8 +525,15 @@ pub async fn handle_gui_click(
                 }
             }
         }
-        SLOT_PROTECTION if session.can_manage_source => {
+        SLOT_PROTECTION if session.can_manage_source && session.can_edit_protection => {
             if let Some(src_id) = session.source_waystone {
+                if !Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await {
+                    Runtime::send_player(
+                        player,
+                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.protection).",
+                    );
+                    return true;
+                }
                 let is_manager = Runtime::is_manager(player).await;
                 let updated = {
                     let Ok(mut svc) = runtime.service.lock() else {
@@ -548,8 +587,15 @@ pub async fn handle_gui_click(
                 );
             }
         }
-        SLOT_SHARE if session.can_manage_source => {
+        SLOT_SHARE if session.can_manage_source && session.can_edit_share => {
             if let Some(src_id) = session.source_waystone {
+                if !Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await {
+                    Runtime::send_player(
+                        player,
+                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
+                    );
+                    return true;
+                }
                 if let Ok(mut prompts) = runtime.chat_prompts.lock() {
                     prompts.insert(
                         player_uuid,
@@ -709,10 +755,30 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
     let Some(ws) = ws else {
         return;
     };
-    let vis_idx = match ws.visibility {
-        Visibility::Discoverable => 0,
-        Visibility::Public => 1,
-        Visibility::Private => 2,
+    let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
+    let original_visibility_public = ws.visibility == Visibility::Public;
+    let offered_public = can_public || original_visibility_public;
+    let (vis_options, vis_idx) = if offered_public {
+        (
+            vec![
+                "Discoverable".to_owned(),
+                "Public".to_owned(),
+                "Private".to_owned(),
+            ],
+            match ws.visibility {
+                Visibility::Discoverable => 0,
+                Visibility::Public => 1,
+                Visibility::Private => 2,
+            },
+        )
+    } else {
+        (
+            vec!["Discoverable".to_owned(), "Private".to_owned()],
+            match ws.visibility {
+                Visibility::Private => 1,
+                _ => 0,
+            },
+        )
     };
     let form = CustomFormBuilder::new(TextComponent::text(&format!("Manage: {}", ws.name)))
         .input(
@@ -720,15 +786,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
             "Enter name",
             ws.name.clone(),
         )
-        .dropdown(
-            TextComponent::text("Visibility"),
-            vec![
-                "Discoverable".to_owned(),
-                "Public".to_owned(),
-                "Private".to_owned(),
-            ],
-            vis_idx,
-        )
+        .dropdown(TextComponent::text("Visibility"), vis_options, vis_idx)
         .toggle(TextComponent::text("Protected"), ws.protected)
         .input(
             TextComponent::text("Shared Players (comma-separated)"),
@@ -743,7 +801,11 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
             form_id,
             BedrockSession {
                 player_uuid: Runtime::uuid_of(player),
-                kind: BedrockFormKind::ManageWaystone { waystone_id },
+                kind: BedrockFormKind::ManageWaystone {
+                    waystone_id,
+                    offered_public,
+                    original_visibility_public,
+                },
             },
         );
     }
@@ -826,14 +888,43 @@ pub async fn handle_bedrock_form_response(
                 open_bedrock_manage_form(runtime, player, src_id).await;
             }
         }
-        (BedrockFormKind::ManageWaystone { waystone_id }, FormResponse::Custom(values)) => {
+        (
+            BedrockFormKind::ManageWaystone {
+                waystone_id,
+                offered_public,
+                original_visibility_public,
+            },
+            FormResponse::Custom(values),
+        ) => {
             let is_manager = Runtime::is_manager(player).await;
+            let can_edit_vis = Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await;
+            let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
+            let can_edit_prot = Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await;
+            let can_edit_share = Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await;
             let new_name = values.first().and_then(|v| v.as_str()).map(str::trim);
-            let vis = match values.get(1).and_then(|v| v.as_u64()) {
-                Some(1) => Visibility::Public,
-                Some(2) => Visibility::Private,
-                _ => Visibility::Discoverable,
+            let vis = if offered_public {
+                match values.get(1).and_then(|v| v.as_u64()) {
+                    Some(1) => Visibility::Public,
+                    Some(2) => Visibility::Private,
+                    _ => Visibility::Discoverable,
+                }
+            } else {
+                match values.get(1).and_then(|v| v.as_u64()) {
+                    Some(1) => Visibility::Private,
+                    _ => Visibility::Discoverable,
+                }
             };
+            if can_edit_vis
+                && vis == Visibility::Public
+                && !can_public
+                && !original_visibility_public
+            {
+                Runtime::send_player(
+                    player,
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:visibility.public).",
+                );
+                return;
+            }
             let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
             let shared_raw = values.get(3).and_then(|v| v.as_str()).unwrap_or("");
 
@@ -859,8 +950,9 @@ pub async fn handle_bedrock_form_response(
                         return;
                     }
                 }
-                if let Err(err) =
-                    svc.set_visibility(waystone_id, Some(player_uuid), is_manager, vis)
+                if can_edit_vis
+                    && let Err(err) =
+                        svc.set_visibility(waystone_id, Some(player_uuid), is_manager, vis)
                 {
                     Runtime::send_player(
                         player,
@@ -868,8 +960,9 @@ pub async fn handle_bedrock_form_response(
                     );
                     return;
                 }
-                if let Err(err) =
-                    svc.set_protected(waystone_id, Some(player_uuid), is_manager, protected)
+                if can_edit_prot
+                    && let Err(err) =
+                        svc.set_protected(waystone_id, Some(player_uuid), is_manager, protected)
                 {
                     Runtime::send_player(
                         player,
@@ -877,19 +970,21 @@ pub async fn handle_bedrock_form_response(
                     );
                     return;
                 }
-                let existing: Vec<String> = svc
-                    .get_waystone(waystone_id)
-                    .map(|w| w.shared_with.clone())
-                    .unwrap_or_default();
-                for old in existing {
-                    let _ = svc.share_remove(waystone_id, Some(player_uuid), is_manager, &old);
-                }
-                for entry in shared_raw
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let _ = svc.share_add(waystone_id, Some(player_uuid), is_manager, entry);
+                if can_edit_share {
+                    let existing: Vec<String> = svc
+                        .get_waystone(waystone_id)
+                        .map(|w| w.shared_with.clone())
+                        .unwrap_or_default();
+                    for old in existing {
+                        let _ = svc.share_remove(waystone_id, Some(player_uuid), is_manager, &old);
+                    }
+                    for entry in shared_raw
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ = svc.share_add(waystone_id, Some(player_uuid), is_manager, entry);
+                    }
                 }
                 svc.get_waystone(waystone_id).cloned()
             };

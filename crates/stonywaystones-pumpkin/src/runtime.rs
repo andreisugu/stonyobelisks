@@ -38,6 +38,12 @@ pub struct GuiSession {
     pub slot_targets: Vec<Uuid>,
     /// Whether the player can manage `source_waystone`.
     pub can_manage_source: bool,
+    /// Whether the player can change visibility (`stonywaystones:edit.visibility`).
+    pub can_edit_visibility: bool,
+    /// Whether the player can toggle protection (`stonywaystones:edit.protection`).
+    pub can_edit_protection: bool,
+    /// Whether the player can manage shares (`stonywaystones:edit.share`).
+    pub can_edit_share: bool,
 }
 
 /// Active Bedrock Form state keyed by Pumpkin's returned form ID.
@@ -71,6 +77,10 @@ pub enum BedrockFormKind {
     ManageWaystone {
         /// Waystone being edited.
         waystone_id: Uuid,
+        /// Whether the dropdown offered the `Public` option.
+        offered_public: bool,
+        /// Original visibility when the form opened (preserves `Public` if already set).
+        original_visibility_public: bool,
     },
 }
 
@@ -217,6 +227,11 @@ impl Runtime {
     /// Sends an actionbar notification to a player.
     pub fn send_actionbar(player: &Player, msg: &str) {
         player.show_actionbar(TextComponent::from_legacy_string_with_code(msg, '&'));
+    }
+
+    /// Checks whether a player holds `node` or manager/admin privileges.
+    pub async fn has_perm_or_manager(player: &Player, node: &str) -> bool {
+        Self::is_manager(player).await || player.has_permission(node.to_owned()).await
     }
 
     /// Checks whether a player holds manager/admin privileges.

@@ -17,7 +17,10 @@ use crate::items;
 use crate::monument;
 use crate::runtime::Runtime;
 use crate::ui;
-use crate::{ADMIN_PERM, COMMAND_NAMES, USE_PERM};
+use crate::{
+    ADMIN_PERM, COMMAND_MENU_PERM, COMMAND_NAMES, COMMAND_WARP_PERM, EDIT_PROTECTION_PERM,
+    EDIT_SHARE_PERM, EDIT_VISIBILITY_PERM, USE_PERM, VISIBILITY_PUBLIC_PERM,
+};
 
 /// Builds the `/waystones` (`/ws`, `/stonywaystones`) command tree.
 pub fn build(runtime: Arc<Runtime>) -> Command {
@@ -266,6 +269,25 @@ async fn sender_is_admin(sender: &CommandSender) -> bool {
     }
 }
 
+async fn sender_has_perm(sender: &CommandSender, node: &str) -> bool {
+    match sender.as_player() {
+        Some(p) => Runtime::has_perm_or_manager(&p, node).await,
+        None => true,
+    }
+}
+
+async fn require_use_perm(sender: &CommandSender) -> bool {
+    if sender_has_perm(sender, USE_PERM).await {
+        true
+    } else {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
+        );
+        false
+    }
+}
+
 async fn dispatch(
     runtime: &Arc<Runtime>,
     server: &Server,
@@ -290,18 +312,19 @@ async fn dispatch(
                 );
                 return;
             };
-            if !player.has_permission(USE_PERM.to_owned()).await
-                && !Runtime::is_manager(&player).await
-            {
+            if !Runtime::has_perm_or_manager(&player, COMMAND_MENU_PERM).await {
                 send(
                     sender,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.menu).",
                 );
                 return;
             }
             ui::open_waystone_menu(runtime, &player, None, None, false, false, 1).await;
         }
         Some("list") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
             let page = args
                 .get(1)
                 .and_then(|s| s.parse::<usize>().ok())
@@ -313,12 +336,10 @@ async fn dispatch(
                 send(sender, "&6[SW]&r &cOnly players can warp.");
                 return;
             };
-            if !player.has_permission(USE_PERM.to_owned()).await
-                && !Runtime::is_manager(&player).await
-            {
+            if !Runtime::has_perm_or_manager(&player, COMMAND_WARP_PERM).await {
                 send(
                     sender,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.warp).",
                 );
                 return;
             }
@@ -345,16 +366,51 @@ async fn dispatch(
         }
         Some("give") => cmd_give(server, sender, &args[1..]).await,
         Some("place") => cmd_place(runtime, sender, &args[1..]).await,
-        Some("rename") => cmd_rename(runtime, sender, &args[1..]).await,
+        Some("rename") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_rename(runtime, sender, &args[1..]).await;
+        }
         Some("visibility" | "vis") => cmd_visibility(runtime, sender, &args[1..]).await,
         Some("protect") => cmd_protect(runtime, sender, &args[1..]).await,
         Some("share") => cmd_share(runtime, sender, &args[1..]).await,
-        Some("hide") => cmd_hide(runtime, sender, &args[1..], true).await,
-        Some("unhide") => cmd_hide(runtime, sender, &args[1..], false).await,
-        Some("forget") => cmd_forget(runtime, sender, &args[1..]).await,
-        Some("pin") => cmd_pin(runtime, sender, &args[1..]).await,
-        Some("reorder") => cmd_reorder(runtime, sender, &args[1..]).await,
-        Some("remove" | "delete") => cmd_remove(runtime, sender, &args[1..]).await,
+        Some("hide") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_hide(runtime, sender, &args[1..], true).await;
+        }
+        Some("unhide") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_hide(runtime, sender, &args[1..], false).await;
+        }
+        Some("forget") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_forget(runtime, sender, &args[1..]).await;
+        }
+        Some("pin") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_pin(runtime, sender, &args[1..]).await;
+        }
+        Some("reorder") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_reorder(runtime, sender, &args[1..]).await;
+        }
+        Some("remove" | "delete") => {
+            if !require_use_perm(sender).await {
+                return;
+            }
+            cmd_remove(runtime, sender, &args[1..]).await;
+        }
         Some("rebuild") => {
             if !sender_is_admin(sender).await {
                 send(
@@ -761,6 +817,13 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
 }
 
 async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if !sender_has_perm(sender, EDIT_VISIBILITY_PERM).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.visibility).",
+        );
+        return;
+    }
     if args.len() < 2 {
         send(
             sender,
@@ -778,6 +841,13 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
             return;
         }
     };
+    if vis == Visibility::Public && !sender_has_perm(sender, VISIBILITY_PUBLIC_PERM).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:visibility.public).",
+        );
+        return;
+    }
     let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
     let is_manager = sender_is_manager(sender).await;
     let res = {
@@ -809,6 +879,13 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
 }
 
 async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if !sender_has_perm(sender, EDIT_PROTECTION_PERM).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.protection).",
+        );
+        return;
+    }
     if args.len() < 2 {
         send(
             sender,
@@ -855,6 +932,13 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
 }
 
 async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if !sender_has_perm(sender, EDIT_SHARE_PERM).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
+        );
+        return;
+    }
     if args.len() < 2 {
         send(
             sender,
