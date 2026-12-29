@@ -20,13 +20,20 @@ use crate::runtime::{ChatPromptAction, Runtime};
 use crate::ui;
 use crate::{PLACE_PERM, USE_PERM};
 
-/// Schedules a next-tick inventory sync so a cancelled placement never hides the held item client-side.
-fn resync_inventory_after_cancel(player: &pumpkin_plugin_api::player::Player, player_uuid: Uuid) {
-    player.get_inventory().sync();
+/// Forces an unconditional client slot packet on tick +1 so a cancelled placement never hides
+/// the player's held item client-side (`inv.sync()` is diff-only in Pumpkin).
+fn resync_inventory_after_cancel(player_uuid: Uuid) {
     let wit_id = monument::to_wit_uuid(player_uuid);
     scheduler::schedule_delayed_task(1, move |server| async move {
         if let Some(p) = server.get_player_by_uuid(wit_id) {
-            p.get_inventory().sync();
+            let inv = p.get_inventory();
+            if let Some(main) = inv.get_main_hand() {
+                inv.set_main_hand(Some(main)).await;
+            }
+            if let Some(off) = inv.get_off_hand() {
+                inv.set_off_hand(Some(off)).await;
+            }
+            inv.sync();
         }
     });
 }
@@ -77,7 +84,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cYou do not have permission to place Waystones.",
                     );
-                    resync_inventory_after_cancel(&ev.player, player_uuid);
+                    resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -87,7 +94,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cNeed 1 empty block directly above to build a Waystone.",
                     );
-                    resync_inventory_after_cancel(&ev.player, player_uuid);
+                    resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -159,7 +166,14 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                     let _ = svc.remove_waystone(ws_clone.id, None, true);
                                 }
                                 if let Some(p) = server.get_player_by_uuid(wit_player) {
-                                    p.get_inventory().sync();
+                                    let inv = p.get_inventory();
+                                    if let Some(main) = inv.get_main_hand() {
+                                        inv.set_main_hand(Some(main)).await;
+                                    }
+                                    if let Some(off) = inv.get_off_hand() {
+                                        inv.set_off_hand(Some(off)).await;
+                                    }
+                                    inv.sync();
                                 }
                                 return;
                             }
@@ -187,7 +201,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                             &ev.player,
                             &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
                         );
-                        resync_inventory_after_cancel(&ev.player, player_uuid);
+                        resync_inventory_after_cancel(player_uuid);
                         ev.cancelled = true;
                         let _ = event.set(ev);
                     }
@@ -201,7 +215,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cYou do not have permission to place Warp Plates.",
                     );
-                    resync_inventory_after_cancel(&ev.player, player_uuid);
+                    resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -237,7 +251,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                             &ev.player,
                             &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
                         );
-                        resync_inventory_after_cancel(&ev.player, player_uuid);
+                        resync_inventory_after_cancel(player_uuid);
                         ev.cancelled = true;
                         let _ = event.set(ev);
                     }
@@ -902,13 +916,13 @@ impl EventHandler<PlayerChatEvent> for OnPlayerChat {
                     if !added.is_empty() {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &aShared with: &f{}", added.join(", ")),
+                            &format!("&6[SW]&r &aShared with: &f{}&a.", added.join(", ")),
                         );
                     }
                     if !removed.is_empty() {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &eUnshared: &f{}", removed.join(", ")),
+                            &format!("&6[SW]&r &eUnshared: &f{}&e.", removed.join(", ")),
                         );
                     }
                 }

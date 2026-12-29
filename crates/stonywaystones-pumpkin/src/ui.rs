@@ -357,6 +357,7 @@ pub async fn handle_gui_click(
             if let Ok(mut guis) = runtime.guis.lock() {
                 guis.remove(&player_uuid);
             }
+            player.close_inventory().await;
             match res {
                 Ok((plate_name, target_name)) => Runtime::send_player(
                     player,
@@ -398,6 +399,7 @@ pub async fn handle_gui_click(
         if let Ok(mut guis) = runtime.guis.lock() {
             guis.remove(&player_uuid);
         }
+        player.close_inventory().await;
 
         let warp_res = runtime
             .start_warp(
@@ -534,9 +536,13 @@ pub async fn handle_gui_click(
                         },
                     );
                 }
+                if let Ok(mut guis) = runtime.guis.lock() {
+                    guis.remove(&player_uuid);
+                }
+                player.close_inventory().await;
                 Runtime::send_player(
                     player,
-                    "&6[SW]&r &eClose this menu and type the new Waystone name in chat (or &7cancel&e) within 30s — your reply stays private.",
+                    "&6[SW]&r &eType the new Waystone name in chat (or &7cancel&e) within 30s — your reply stays private.",
                 );
             }
         }
@@ -552,9 +558,13 @@ pub async fn handle_gui_click(
                         },
                     );
                 }
+                if let Ok(mut guis) = runtime.guis.lock() {
+                    guis.remove(&player_uuid);
+                }
+                player.close_inventory().await;
                 Runtime::send_player(
                     player,
-                    "&6[SW]&r &eClose this menu and type usernames in chat to share (e.g. &fAlice, Bob&e or &c-Bob&e to remove; &7cancel&e to abort). Replies stay private.",
+                    "&6[SW]&r &eType usernames in chat to share (e.g. &fAlice, Bob&e or &c-Bob&e to remove; &7cancel&e to abort). Replies stay private.",
                 );
             }
         }

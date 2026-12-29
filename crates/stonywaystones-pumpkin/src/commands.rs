@@ -421,7 +421,7 @@ fn send_help(sender: &CommandSender, page: usize) {
             sender,
             "&b/ws reorder <name> <up|down|top> &8- &7Customize your list order",
         );
-        send(sender, "&7Next: &b/ws help 2 &7(Owner & Admin commands)");
+        send(sender, "&7Next: &b/ws help 2 &7(Owner and Admin commands)");
     } else {
         send(
             sender,
