@@ -278,6 +278,43 @@ async fn sender_has_use(runtime: &Arc<Runtime>, sender: &CommandSender) -> bool 
     }
 }
 
+/// Caller identity used to resolve waystones without leaking invisible private/undiscovered entries.
+struct SenderIdentity {
+    actor_uuid: Option<uuid::Uuid>,
+    actor_name: String,
+    is_manager: bool,
+}
+
+async fn sender_identity(runtime: &Arc<Runtime>, sender: &CommandSender) -> SenderIdentity {
+    match sender.as_player() {
+        Some(p) => SenderIdentity {
+            actor_uuid: Some(Runtime::uuid_of(&p)),
+            actor_name: p.get_name(),
+            is_manager: runtime.is_manager(&p).await,
+        },
+        None => SenderIdentity {
+            actor_uuid: None,
+            actor_name: "console".to_owned(),
+            is_manager: true,
+        },
+    }
+}
+
+/// Resolves a waystone by name ONLY if the sender is permitted to see it (console/manager sees all).
+/// Returning `None` prevents existence-probe leaks on Private or undiscovered Waystones.
+fn resolve_visible_waystone(
+    svc: &WaystoneService,
+    name: &str,
+    id: &SenderIdentity,
+) -> Option<stonywaystones_core::Waystone> {
+    let ws = svc.waystone_by_name(name)?;
+    match id.actor_uuid {
+        None => Some(ws.clone()),
+        Some(uuid) if svc.can_see(ws, uuid, &id.actor_name, id.is_manager) => Some(ws.clone()),
+        Some(_) => None,
+    }
+}
+
 async fn require_use_perm(runtime: &Arc<Runtime>, sender: &CommandSender) -> bool {
     if sender_has_use(runtime, sender).await {
         true
@@ -350,11 +387,12 @@ async fn dispatch(
                 send(sender, "&6[SW]&r &cUsage: &b/ws warp <waystone>");
                 return;
             }
+            let ident = sender_identity(runtime, sender).await;
             let target_id = runtime
                 .service
                 .lock()
                 .ok()
-                .and_then(|s| s.waystone_by_name(&target_name).map(|w| w.id));
+                .and_then(|s| resolve_visible_waystone(&s, &target_name, &ident).map(|w| w.id));
             let Some(id) = target_id else {
                 send(sender, "&6[SW]&r &cWaystone not found.");
                 return;
@@ -807,15 +845,14 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         );
         return;
     }
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let new_name = args[1..].join(" ");
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
-            Some(id) => svc.rename_waystone(id, actor, is_manager, &new_name),
+        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
+            Some(id) => svc.rename_waystone(id, ident.actor_uuid, ident.is_manager, &new_name),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };
@@ -842,8 +879,7 @@ async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
         );
         return;
     };
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let mode = args.get(1).map(|s| s.trim().to_ascii_lowercase());
 
     let icon_key = match mode.as_deref() {
@@ -869,7 +905,7 @@ async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
                 .service
                 .lock()
                 .ok()
-                .and_then(|s| s.waystone_by_name(ws_name).cloned());
+                .and_then(|s| resolve_visible_waystone(&s, ws_name, &ident));
             let Some(ws) = ws_opt else {
                 send(sender, "&6[SW]&r &cWaystone not found.");
                 return;
@@ -894,8 +930,8 @@ async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(ws_name).map(|w| w.id) {
-            Some(id) => svc.set_icon(id, actor, is_manager, &icon_key),
+        match resolve_visible_waystone(&svc, ws_name, &ident).map(|w| w.id) {
+            Some(id) => svc.set_icon(id, ident.actor_uuid, ident.is_manager, &icon_key),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };
@@ -951,14 +987,13 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
         );
         return;
     }
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
-            Some(id) => svc.set_visibility(id, actor, is_manager, vis),
+        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
+            Some(id) => svc.set_visibility(id, ident.actor_uuid, ident.is_manager, vis),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };
@@ -1009,14 +1044,13 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
             return;
         }
     };
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
-            Some(id) => svc.set_protected(id, actor, is_manager, enabled),
+        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
+            Some(id) => svc.set_protected(id, ident.actor_uuid, ident.is_manager, enabled),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };
@@ -1053,18 +1087,26 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
         );
         return;
     }
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let action = args[1].to_ascii_lowercase();
     let Ok(mut svc) = runtime.service.lock() else {
         return;
     };
-    let Some(ws) = svc.waystone_by_name(&args[0]).cloned() else {
+    let Some(ws) = resolve_visible_waystone(&svc, &args[0], &ident) else {
         send(sender, "&6[SW]&r &cWaystone not found.");
         return;
     };
     match action.as_str() {
         "list" => {
+            if let Some(actor) = ident.actor_uuid
+                && !svc.can_edit(&ws, actor, ident.is_manager)
+            {
+                send(
+                    sender,
+                    "&6[SW]&r &cOnly the waystone owner or a manager can view its share list.",
+                );
+                return;
+            }
             let list = if ws.shared_with.is_empty() {
                 "(none)".to_owned()
             } else {
@@ -1083,7 +1125,7 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
                 );
                 return;
             };
-            match svc.share_add(ws.id, actor, is_manager, target) {
+            match svc.share_add(ws.id, ident.actor_uuid, ident.is_manager, target) {
                 Ok(true) => send(
                     sender,
                     &format!("&6[SW]&r &aShared &f{}&a with &f{target}&a.", ws.name),
@@ -1106,7 +1148,7 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
                 );
                 return;
             };
-            match svc.share_remove(ws.id, actor, is_manager, target) {
+            match svc.share_remove(ws.id, ident.actor_uuid, ident.is_manager, target) {
                 Ok(true) => send(
                     sender,
                     &format!("&6[SW]&r &eRemoved &f{target}&e from &f{}&e.", ws.name),
@@ -1142,13 +1184,14 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
         );
         return;
     }
+    let ident = sender_identity(runtime, sender).await;
     let uuid = Runtime::uuid_of(&player);
     let pname = player.get_name();
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc.set_hidden(uuid, &pname, id, hidden).map(|()| clean),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1178,12 +1221,13 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         send(sender, "&6[SW]&r &cUsage: &b/ws forget <waystone>");
         return;
     }
+    let ident = sender_identity(runtime, sender).await;
     let uuid = Runtime::uuid_of(&player);
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc
                 .forget_waystone(uuid, id)
                 .map(|removed| (removed, clean)),
@@ -1213,13 +1257,14 @@ async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]
         send(sender, "&6[SW]&r &cUsage: &b/ws pin <waystone>");
         return;
     }
+    let ident = sender_identity(runtime, sender).await;
     let uuid = Runtime::uuid_of(&player);
     let pname = player.get_name();
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc.toggle_pin(uuid, &pname, id).map(|p| (p, clean)),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1264,17 +1309,15 @@ async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
             return;
         }
     };
+    let ident = sender_identity(runtime, sender).await;
     let uuid = Runtime::uuid_of(&player);
     let pname = player.get_name();
-    let is_manager = runtime.is_manager(&player).await;
+    let is_manager = ident.is_manager;
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc
-            .waystone_by_name(&args[0])
-            .map(|w| (w.id, w.name.clone()))
-        {
+        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc
                 .reorder_waystone(uuid, &pname, is_manager, id, action)
                 .map(|()| clean),
@@ -1299,14 +1342,13 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         send(sender, "&6[SW]&r &cUsage: &b/ws remove <waystone>");
         return;
     }
-    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
-    let is_manager = sender_is_manager(runtime, sender).await;
+    let ident = sender_identity(runtime, sender).await;
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match svc.waystone_by_name(&name).map(|w| w.id) {
-            Some(id) => svc.remove_waystone(id, actor, is_manager),
+        match resolve_visible_waystone(&svc, &name, &ident).map(|w| w.id) {
+            Some(id) => svc.remove_waystone_by_command(id, ident.actor_uuid, ident.is_manager),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };

@@ -1332,6 +1332,15 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                 }
             },
             SignPromptAction::Share => {
+                if !self.runtime.can_edit_share(&ev.player).await {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
                 let ops = parse_sign_share_tokens(lines);
                 if ops.is_empty() {
                     Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");

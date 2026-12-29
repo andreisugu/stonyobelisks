@@ -1048,14 +1048,23 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
     let Some(bedrock) = player.as_bedrock() else {
         return;
     };
+    let player_uuid = Runtime::uuid_of(player);
+    let is_manager = runtime.is_manager(player).await;
     let ws = {
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        svc.get_waystone(waystone_id).cloned()
-    };
-    let Some(ws) = ws else {
-        return;
+        let Some(ws) = svc.get_waystone(waystone_id) else {
+            return;
+        };
+        if !svc.can_edit(ws, player_uuid, is_manager) {
+            Runtime::send_player(
+                player,
+                "&6[SW]&r &cOnly the waystone owner or a manager can manage it.",
+            );
+            return;
+        }
+        ws.clone()
     };
     let can_public = runtime.can_public_visibility(player).await;
     let original_visibility_public = ws.visibility == Visibility::Public;
@@ -1239,6 +1248,16 @@ pub async fn handle_bedrock_form_response(
                 let Ok(mut svc) = runtime.service.lock() else {
                     return;
                 };
+                let Some(current) = svc.get_waystone(waystone_id) else {
+                    return;
+                };
+                if !svc.can_edit(current, player_uuid, is_manager) {
+                    Runtime::send_player(
+                        player,
+                        "&6[SW]&r &cOnly the waystone owner or a manager can manage it.",
+                    );
+                    return;
+                }
                 if let Some(name) = new_name
                     && !name.is_empty()
                 {

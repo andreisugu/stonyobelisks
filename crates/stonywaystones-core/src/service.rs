@@ -717,12 +717,6 @@ impl WaystoneService {
         is_manager: bool,
         new_name: &str,
     ) -> Result<Waystone> {
-        let clean = sanitize_name(new_name)?;
-        if let Some(existing) = self.waystone_by_name(&clean)
-            && existing.id != id
-        {
-            return Err(Error::DuplicateName(clean));
-        }
         let current = self
             .snapshot
             .waystones
@@ -734,6 +728,12 @@ impl WaystoneService {
             return Err(Error::AccessDenied(
                 "only the waystone owner or a manager can rename it".to_owned(),
             ));
+        }
+        let clean = sanitize_name(new_name)?;
+        if let Some(existing) = self.waystone_by_name(&clean)
+            && existing.id != id
+        {
+            return Err(Error::DuplicateName(clean));
         }
         let ws = self
             .snapshot
@@ -929,24 +929,53 @@ impl WaystoneService {
         Ok(removed)
     }
 
-    /// Removes a waystone from the store and cleans up dangling references in player profiles and warp plates.
+    /// Removes a waystone via a physical break (`can_break`: allows non-owners if unprotected).
     pub fn remove_waystone(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
     ) -> Result<Waystone> {
+        self.remove_waystone_inner(id, actor_uuid, is_manager, true)
+    }
+
+    /// Removes a waystone via a remote command (`/ws remove`), strictly requiring owner or manager
+    /// (`can_edit`) even when the waystone is unprotected.
+    pub fn remove_waystone_by_command(
+        &mut self,
+        id: Uuid,
+        actor_uuid: Option<Uuid>,
+        is_manager: bool,
+    ) -> Result<Waystone> {
+        self.remove_waystone_inner(id, actor_uuid, is_manager, false)
+    }
+
+    fn remove_waystone_inner(
+        &mut self,
+        id: Uuid,
+        actor_uuid: Option<Uuid>,
+        is_manager: bool,
+        allow_unprotected_non_owner: bool,
+    ) -> Result<Waystone> {
         let current = self
             .snapshot
             .waystones
             .get(&id)
             .ok_or(Error::WaystoneNotFound)?;
-        if let Some(actor) = actor_uuid
-            && !self.can_break(current, actor, is_manager)
-        {
-            return Err(Error::AccessDenied(
-                "this waystone is protected; only its owner or a manager can remove it".to_owned(),
-            ));
+        if let Some(actor) = actor_uuid {
+            let allowed = if allow_unprotected_non_owner {
+                self.can_break(current, actor, is_manager)
+            } else {
+                self.can_edit(current, actor, is_manager)
+            };
+            if !allowed {
+                let msg = if allow_unprotected_non_owner {
+                    "this waystone is protected; only its owner or a manager can remove it"
+                } else {
+                    "only the waystone owner or a manager can remove it"
+                };
+                return Err(Error::AccessDenied(msg.to_owned()));
+            }
         }
         let removed = self
             .snapshot
@@ -1652,6 +1681,75 @@ mod tests {
             .place_waystone(place_req(Some("Alice #1"), 100, alice, "Alice"))
             .expect("re-place dropped Alice #1");
         assert_eq!(ws1_replaced.name, "Alice #1");
+    }
+
+    #[test]
+    fn remote_command_remove_requires_owner_even_when_unprotected() {
+        let (_dir, mut svc) = test_service(Config::default());
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let mod_user = Uuid::new_v4();
+
+        let ws = svc
+            .place_waystone(place_req(Some("OpenCamp"), 0, alice, "Alice"))
+            .expect("place");
+        let ws = svc
+            .set_protected(ws.id, Some(alice), false, false)
+            .expect("unprotect");
+        assert!(!ws.protected);
+        assert!(svc.can_break(&ws, bob, false));
+        assert!(!svc.can_edit(&ws, bob, false));
+
+        // Remote command removal MUST deny non-owner even when unprotected.
+        let err = svc
+            .remove_waystone_by_command(ws.id, Some(bob), false)
+            .expect_err("non-owner remote remove denied");
+        assert!(err.to_string().contains("owner or a manager"));
+
+        // Non-owner cannot probe Private names via rename duplicate check.
+        let secret = svc
+            .place_waystone(place_req(Some("SecretVault"), 100, alice, "Alice"))
+            .expect("place secret");
+        let secret = svc
+            .set_visibility(secret.id, Some(alice), false, Visibility::Private)
+            .expect("private");
+        assert!(!svc.can_see(&secret, bob, "Bob", false));
+        assert!(svc.can_see(&secret, mod_user, "Mod", true));
+        let rename_err = svc
+            .rename_waystone(ws.id, Some(bob), false, "SecretVault")
+            .expect_err("non-owner rename denied before duplicate check");
+        assert!(
+            rename_err.to_string().contains("owner or a manager"),
+            "unexpected error: {rename_err}"
+        );
+
+        // All edit mutations denied for non-owner, allowed for manager.
+        assert!(svc.set_icon(ws.id, Some(bob), false, "beacon").is_err());
+        assert!(
+            svc.set_visibility(ws.id, Some(bob), false, Visibility::Private)
+                .is_err()
+        );
+        assert!(svc.set_protected(ws.id, Some(bob), false, true).is_err());
+        assert!(svc.share_add(ws.id, Some(bob), false, "Carol").is_err());
+        assert!(svc.share_remove(ws.id, Some(bob), false, "Carol").is_err());
+
+        assert!(svc.set_icon(ws.id, Some(mod_user), true, "beacon").is_ok());
+        assert!(
+            svc.share_add(ws.id, Some(mod_user), true, "Carol")
+                .expect("manager share")
+        );
+
+        // Physical break of unprotected waystone IS allowed for non-owner.
+        let broken = svc
+            .remove_waystone(ws.id, Some(bob), false)
+            .expect("physical break allowed when unprotected");
+        assert_eq!(broken.name, "OpenCamp");
+
+        // Manager can remotely remove another player's protected waystone.
+        let removed = svc
+            .remove_waystone_by_command(secret.id, Some(mod_user), true)
+            .expect("manager remote remove allowed");
+        assert_eq!(removed.name, "SecretVault");
     }
 
     #[test]
