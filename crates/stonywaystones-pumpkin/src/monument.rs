@@ -129,19 +129,23 @@ pub async fn clear_warp_plate_block(world: &World, plate: &WarpPlate) {
 /// Renders the floating nameplate `TextComponent` for a Waystone.
 #[must_use]
 pub fn nameplate_text(ws: &Waystone) -> TextComponent {
-    let badge = match ws.visibility {
-        Visibility::Public => "&a[Public]",
-        Visibility::Discoverable => "&b[Waystone]",
-        Visibility::Private => "&c[Private]",
+    let vis = match ws.visibility {
+        Visibility::Public => "&aPublic",
+        Visibility::Discoverable => "&bDiscoverable",
+        Visibility::Private => "&cPrivate",
     };
-    let lock = if ws.protected { " &e*" } else { "" };
-    TextComponent::from_legacy_string_with_code(&format!("&f&l{}{lock}\n{badge}", ws.name), '&')
+    let subtitle = if ws.protected {
+        format!("{vis} &8• &eProtected")
+    } else {
+        vis.to_owned()
+    };
+    TextComponent::from_legacy_string_with_code(&format!("&f&l{}\n{subtitle}", ws.name), '&')
 }
 
 /// Removes any existing floating nameplate entity associated with `ws` (by recorded UUID or proximity).
 pub fn remove_nameplate(world: &World, ws: &Waystone) {
     let cx = f64::from(ws.pos.coord.x) + 0.5;
-    let cy = f64::from(ws.pos.coord.y) + 2.35;
+    let cy = f64::from(ws.pos.coord.y) + 2.30;
     let cz = f64::from(ws.pos.coord.z) + 0.5;
     let min: Position = (cx - 1.0, cy - 1.0, cz - 1.0);
     let max: Position = (cx + 1.0, cy + 1.0, cz + 1.0);
@@ -163,7 +167,7 @@ pub async fn sync_nameplate(world: &World, ws: &Waystone, enabled: bool) -> Opti
     }
     let pos: Position = (
         f64::from(ws.pos.coord.x) + 0.5,
-        f64::from(ws.pos.coord.y) + 2.35,
+        f64::from(ws.pos.coord.y) + 2.30,
         f64::from(ws.pos.coord.z) + 0.5,
     );
     let entity = world.spawn_entity(EntityType::TextDisplay, pos).await;

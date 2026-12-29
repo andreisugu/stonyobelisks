@@ -2,8 +2,7 @@
 
 use std::sync::Arc;
 
-use pumpkin_plugin_api::Server;
-use pumpkin_plugin_api::common::{ClickType, GameMode, Hand, Position};
+use pumpkin_plugin_api::common::{GameMode, Hand, Position};
 use pumpkin_plugin_api::events::{
     BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent,
     EntityDamageEvent, EntityExplodeEvent, EventHandler, EventRef, InventoryClickEvent,
@@ -11,6 +10,7 @@ use pumpkin_plugin_api::events::{
     PlayerMoveEvent,
 };
 use pumpkin_plugin_api::events_wit::InteractAction;
+use pumpkin_plugin_api::{Server, scheduler};
 use stonywaystones_core::{BlockCoord, DimensionPos, PlaceCheck, TravelItemKind};
 use uuid::Uuid;
 
@@ -19,6 +19,17 @@ use crate::monument;
 use crate::runtime::{ChatPromptAction, Runtime};
 use crate::ui;
 use crate::{PLACE_PERM, USE_PERM};
+
+/// Schedules a next-tick inventory sync so a cancelled placement never hides the held item client-side.
+fn resync_inventory_after_cancel(player: &pumpkin_plugin_api::player::Player, player_uuid: Uuid) {
+    player.get_inventory().sync();
+    let wit_id = monument::to_wit_uuid(player_uuid);
+    scheduler::schedule_delayed_task(1, move |server| async move {
+        if let Some(p) = server.get_player_by_uuid(wit_id) {
+            p.get_inventory().sync();
+        }
+    });
+}
 
 /// Handles placing craftable Waystones and Warp Plates.
 pub struct OnBlockPlace {
@@ -66,6 +77,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cYou do not have permission to place Waystones.",
                     );
+                    resync_inventory_after_cancel(&ev.player, player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -75,6 +87,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cNeed 1 empty block directly above to build a Waystone.",
                     );
+                    resync_inventory_after_cancel(&ev.player, player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -127,23 +140,54 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
 
                 match placed {
                     Ok(ws) => {
-                        monument::build_monument_blocks(&world, &ws).await;
-                        let np = monument::sync_nameplate(&world, &ws, display_nameplates).await;
-                        if let Ok(mut svc) = self.runtime.service.lock() {
-                            let _ = svc.set_nameplate_uuid(ws.id, np);
-                        }
-                        monument::play_activate_fx(&ev.player, &ws.pos.coord);
-                        Runtime::send_player(
-                            &ev.player,
-                            &format!(
-                                "&6[SW]&r &aPlaced Waystone &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
-                                ws.name,
-                                ws.visibility.label()
-                            ),
-                        );
+                        // Do NOT mutate `base_pos` inside `BlockPlaceEvent`: Pumpkin commits the
+                        // placed block and consumes the survival item immediately after this event
+                        // returns. Finalize the 2-block carved monolith and nameplate on tick +1.
+                        let rt = self.runtime.clone();
+                        let ws_clone = ws.clone();
+                        let wit_player = monument::to_wit_uuid(player_uuid);
+                        scheduler::schedule_delayed_task(1, move |server| async move {
+                            let Some(w) = monument::find_world(&server, &ws_clone.pos.coord.world)
+                            else {
+                                return;
+                            };
+                            let base_state =
+                                w.get_block_state(monument::to_block_pos(&ws_clone.pos.coord));
+                            if base_state.is_air {
+                                // Vanilla placement was aborted (e.g. spawn protection); roll back cleanly.
+                                if let Ok(mut svc) = rt.service.lock() {
+                                    let _ = svc.remove_waystone(ws_clone.id, None, true);
+                                }
+                                if let Some(p) = server.get_player_by_uuid(wit_player) {
+                                    p.get_inventory().sync();
+                                }
+                                return;
+                            }
+                            monument::build_monument_blocks(&w, &ws_clone).await;
+                            let np =
+                                monument::sync_nameplate(&w, &ws_clone, display_nameplates).await;
+                            if let Ok(mut svc) = rt.service.lock() {
+                                let _ = svc.set_nameplate_uuid(ws_clone.id, np);
+                            }
+                            if let Some(p) = server.get_player_by_uuid(wit_player) {
+                                monument::play_activate_fx(&p, &ws_clone.pos.coord);
+                                Runtime::send_player(
+                                    &p,
+                                    &format!(
+                                        "&6[SW]&r &aPlaced Waystone &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
+                                        ws_clone.name,
+                                        ws_clone.visibility.label()
+                                    ),
+                                );
+                            }
+                        });
                     }
                     Err(err) => {
-                        Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
+                        resync_inventory_after_cancel(&ev.player, player_uuid);
                         ev.cancelled = true;
                         let _ = event.set(ev);
                     }
@@ -157,6 +201,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         &ev.player,
                         "&6[SW]&r &cYou do not have permission to place Warp Plates.",
                     );
+                    resync_inventory_after_cancel(&ev.player, player_uuid);
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -182,13 +227,17 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         Runtime::send_player(
                             &ev.player,
                             &format!(
-                                "&6[SW]&r &aPlaced Warp Plate &f{}&a. Sneak + right-click it to link a destination Waystone.",
+                                "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Waystone.",
                                 plate.name
                             ),
                         );
                     }
                     Err(err) => {
-                        Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
+                        resync_inventory_after_cancel(&ev.player, player_uuid);
                         ev.cancelled = true;
                         let _ = event.set(ev);
                     }
@@ -280,7 +329,10 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 }
                 Err(err) => {
                     if let Some(ref p) = ev.player {
-                        Runtime::send_player(p, &format!("&6[SW]&r &c{err}"));
+                        Runtime::send_player(
+                            p,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
                     }
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -328,7 +380,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &eRemoved Warp Plate &f{}&e.", removed.name),
+                            &format!("&6[SW]&r &eRemoved &f{}&e.", removed.name),
                         );
                     }
                     ev.should_drop = false;
@@ -336,7 +388,10 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 }
                 Err(err) => {
                     if let Some(ref p) = ev.player {
-                        Runtime::send_player(p, &format!("&6[SW]&r &c{err}"));
+                        Runtime::send_player(
+                            p,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
                     }
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -468,13 +523,30 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     && info.kind == TravelItemKind::BoundScroll
                     && let Some(stack) = held_item
                 {
-                    items::bind_scroll_item(&stack, ws.id, &ws.name).await;
-                    ev.player.get_inventory().set_main_hand(Some(stack)).await;
-                    monument::play_activate_fx(&ev.player, &ws.pos.coord);
-                    Runtime::send_player(
-                        &ev.player,
-                        &format!("&6[SW]&r &aBound scroll to Waystone &f{}&a.", ws.name),
-                    );
+                    let now_ms = Runtime::now_millis();
+                    let recently_bound =
+                        self.runtime
+                            .bind_debounce_ms
+                            .lock()
+                            .ok()
+                            .is_some_and(|mut map| {
+                                if let Some(&prev) = map.get(&player_uuid)
+                                    && now_ms.saturating_sub(prev) < 300
+                                {
+                                    return true;
+                                }
+                                map.insert(player_uuid, now_ms);
+                                false
+                            });
+                    if !recently_bound {
+                        items::bind_scroll_item(&stack, ws.id, &ws.name).await;
+                        ev.player.get_inventory().set_main_hand(Some(stack)).await;
+                        monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &aBound scroll to Waystone &f{}&a.", ws.name),
+                        );
+                    }
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
@@ -627,7 +699,10 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     .await
                 {
                     Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "return_scroll").await,
-                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
                 ev.cancelled = true;
                 let _ = event.set(ev);
@@ -659,7 +734,10 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     .await
                 {
                     Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "bound_scroll").await,
-                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
                 ev.cancelled = true;
                 let _ = event.set(ev);
@@ -678,8 +756,7 @@ pub struct OnInventoryClick {
 impl EventHandler<InventoryClickEvent> for OnInventoryClick {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryClickEvent>) {
         let Ok(mut ev) = event.get() else { return };
-        let is_right = matches!(ev.click_type, ClickType::Right | ClickType::ShiftRight);
-        if ui::handle_gui_click(&self.runtime, &ev.player, ev.raw_slot, is_right).await {
+        if ui::handle_gui_click(&self.runtime, &ev.player, ev.raw_slot, ev.click_type).await {
             ev.cancelled = true;
             let _ = event.set(ev);
         }
@@ -696,6 +773,16 @@ impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
         let Ok(ev) = event.get() else { return };
         let player_uuid = Runtime::uuid_of(&ev.player);
+        // Do not wipe the session if `open_java_chest_gui` is actively replacing the screen in place.
+        if self
+            .runtime
+            .opening_gui
+            .lock()
+            .ok()
+            .is_some_and(|opening| opening.contains(&player_uuid))
+        {
+            return;
+        }
         if let Ok(mut guis) = self.runtime.guis.lock() {
             guis.remove(&player_uuid);
         }
@@ -764,7 +851,10 @@ impl EventHandler<PlayerChatEvent> for OnPlayerChat {
                             &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
                         );
                     }
-                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
             }
             ChatPromptAction::Share => {
@@ -802,7 +892,10 @@ impl EventHandler<PlayerChatEvent> for OnPlayerChat {
                     }
                 }
                 if let Some(err) = last_err {
-                    Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                    Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    );
                 } else if added.is_empty() && removed.is_empty() {
                     Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
                 } else {
@@ -934,7 +1027,7 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
             .execute_warp_now(&ev.player, target_id, false, false)
             .await
         {
-            Runtime::send_actionbar(&ev.player, &format!("&c{err}"));
+            Runtime::send_actionbar(&ev.player, &format!("&c{}", Runtime::format_error(&err)));
         }
     }
 }

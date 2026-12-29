@@ -1,6 +1,6 @@
 //! Shared adapter runtime: thread-safe core service, UI session state, warmups, and teleport execution.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +32,8 @@ pub struct GuiSession {
     pub used_warp_scroll: bool,
     /// Current 1-indexed page number.
     pub page: usize,
+    /// Total pages available in this GUI view.
+    pub total_pages: usize,
     /// Waystone UUIDs rendered in slots `0..items.len()` on the current page.
     pub slot_targets: Vec<Uuid>,
     /// Whether the player can manage `source_waystone`.
@@ -117,6 +119,8 @@ pub struct Runtime {
     pub service: Mutex<WaystoneService>,
     /// Open Chest GUI sessions keyed by player UUID.
     pub guis: Mutex<HashMap<Uuid, GuiSession>>,
+    /// Players currently transitioning between GUI screens (prevents `OnInventoryClose` from wiping the new session).
+    pub opening_gui: Mutex<HashSet<Uuid>>,
     /// Open Bedrock form sessions keyed by form ID.
     pub bedrock_forms: Mutex<HashMap<u32, BedrockSession>>,
     /// Pending Java chat-input prompts keyed by player UUID.
@@ -125,6 +129,8 @@ pub struct Runtime {
     pub combat_tags: Mutex<HashMap<Uuid, i64>>,
     /// Last Warp Plate trigger timestamp (epoch secs) keyed by player UUID.
     pub plate_cooldowns: Mutex<HashMap<Uuid, i64>>,
+    /// Per-player debounce timestamp (epoch ms) for Bound Scroll binding.
+    pub bind_debounce_ms: Mutex<HashMap<Uuid, u128>>,
     /// Active stand-still teleport warmups keyed by player UUID.
     pub warmups: Mutex<HashMap<Uuid, PendingWarmup>>,
 }
@@ -139,10 +145,12 @@ impl Runtime {
             data_dir,
             service: Mutex::new(service),
             guis: Mutex::new(HashMap::new()),
+            opening_gui: Mutex::new(HashSet::new()),
             bedrock_forms: Mutex::new(HashMap::new()),
             chat_prompts: Mutex::new(HashMap::new()),
             combat_tags: Mutex::new(HashMap::new()),
             plate_cooldowns: Mutex::new(HashMap::new()),
+            bind_debounce_ms: Mutex::new(HashMap::new()),
             warmups: Mutex::new(HashMap::new()),
         })
     }
@@ -154,6 +162,34 @@ impl Runtime {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0)
+    }
+
+    /// Current Unix timestamp in milliseconds.
+    #[must_use]
+    pub fn now_millis() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    }
+
+    /// Formats a domain error with consistent sentence-case capitalization and punctuation.
+    #[must_use]
+    pub fn format_error(err: &Error) -> String {
+        let raw = err.to_string();
+        let mut chars = raw.chars();
+        let mut out = match chars.next() {
+            Some(first) => {
+                let mut s = first.to_uppercase().to_string();
+                s.push_str(chars.as_str());
+                s
+            }
+            None => return "An unknown error occurred.".to_owned(),
+        };
+        if !out.ends_with(['.', '!', '?']) {
+            out.push('.');
+        }
+        out
     }
 
     /// Converts a Pumpkin `Player`'s UUID to `uuid::Uuid`.
@@ -236,6 +272,12 @@ impl Runtime {
     pub fn clear_player_sessions(&self, player_uuid: Uuid) {
         if let Ok(mut g) = self.guis.lock() {
             g.remove(&player_uuid);
+        }
+        if let Ok(mut o) = self.opening_gui.lock() {
+            o.remove(&player_uuid);
+        }
+        if let Ok(mut b) = self.bind_debounce_ms.lock() {
+            b.remove(&player_uuid);
         }
         if let Ok(mut p) = self.chat_prompts.lock() {
             p.remove(&player_uuid);

@@ -174,7 +174,7 @@ printf 'ws rebuild\n' >&3
 wait_for_log "Rebuilt 0 Waystone monument" 10
 
 printf 'ws remove NonExistentStone\n' >&3
-wait_for_log "waystone not found" 10
+wait_for_log "Waystone not found\." 10
 
 printf 'ws unknowncmd\n' >&3
 wait_for_log "Unknown subcommand 'unknowncmd'" 10

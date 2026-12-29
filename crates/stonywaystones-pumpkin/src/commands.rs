@@ -337,7 +337,10 @@ async fn dispatch(
                 return;
             };
             if let Err(err) = runtime.start_warp(&player, id, false, false).await {
-                send(sender, &format!("&6[SW]&r &c{err}"));
+                send(
+                    sender,
+                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                );
             }
         }
         Some("give") => cmd_give(server, sender, &args[1..]).await,
@@ -400,6 +403,10 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
+            "&b/ws info &8- &7Show plugin version, storage counts, and settings",
+        );
+        send(
+            sender,
             "&b/ws pin <name> &8- &7Pin or unpin a Waystone to the top",
         );
         send(
@@ -418,10 +425,6 @@ fn send_help(sender: &CommandSender, page: usize) {
     } else {
         send(
             sender,
-            "&b/ws info &8- &7Show plugin version, storage counts, and settings",
-        );
-        send(
-            sender,
             "&b/ws give <player> <item> [variant] [amount] &8- &7Give travel items",
         );
         send(
@@ -438,7 +441,7 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
-            "&b/ws protect <name> <on|off> &8- &7Toggle break & explosion protection",
+            "&b/ws protect <name> <on|off> &8- &7Toggle break and explosion protection",
         );
         send(
             sender,
@@ -581,23 +584,49 @@ async fn cmd_give(server: &Server, sender: &CommandSender, args: &[String]) {
         return;
     };
 
-    let (variant_arg, amount_arg) = match args.get(2) {
-        Some(a) if a.parse::<u8>().is_ok() => (None, Some(a.as_str())),
-        Some(a) => (Some(a.as_str()), args.get(3).map(String::as_str)),
-        None => (None, None),
+    let is_waystone = matches!(
+        item_arg
+            .trim()
+            .to_ascii_lowercase()
+            .replace('-', "_")
+            .as_str(),
+        "waystone" | "stone"
+    );
+    let (variant_arg, amount_arg) = if is_waystone {
+        match args.get(2) {
+            Some(a) if a.parse::<i64>().is_ok() && args.get(3).is_none() => {
+                (None, Some(a.as_str()))
+            }
+            Some(a) => (Some(a.as_str()), args.get(3).map(String::as_str)),
+            None => (None, None),
+        }
+    } else {
+        (None, args.get(2).map(String::as_str))
     };
 
     let kind = match TravelItemKind::parse_cli(item_arg, variant_arg) {
         Ok(k) => k,
         Err(err) => {
-            send(sender, &format!("&6[SW]&r &c{err}"));
+            send(
+                sender,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            );
             return;
         }
     };
-    let amount = amount_arg
-        .and_then(|s| s.parse::<u8>().ok())
-        .unwrap_or(1)
-        .clamp(1, 64);
+    let amount = match amount_arg {
+        None => 1u8,
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(n) if (1..=64).contains(&n) => n as u8,
+            _ => {
+                send(
+                    sender,
+                    &format!("&6[SW]&r &cInvalid amount '{raw}' (expected a number from 1 to 64)."),
+                );
+                return;
+            }
+        },
+    };
 
     let stack = items::build_item(kind, amount).await;
     let _ = target.get_inventory().give_item(stack, true).await;
@@ -631,7 +660,10 @@ async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
         Some(v) => match v.parse::<WaystoneVariant>() {
             Ok(parsed) => parsed,
             Err(err) => {
-                send(sender, &format!("&6[SW]&r &c{err}"));
+                send(
+                    sender,
+                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                );
                 return;
             }
         },
@@ -686,7 +718,10 @@ async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
                 &format!("&6[SW]&r &aPlaced &f{}&a (&7{}&a).", ws.name, ws.variant),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -718,7 +753,10 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
                 &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -733,7 +771,10 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
     let vis = match args[1].parse::<Visibility>() {
         Ok(v) => v,
         Err(err) => {
-            send(sender, &format!("&6[SW]&r &c{err}"));
+            send(
+                sender,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            );
             return;
         }
     };
@@ -760,7 +801,10 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
                 ),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -803,7 +847,10 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
                 &format!("&6[SW]&r &aProtection {state} for &f{}&a.", ws.name),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -854,7 +901,10 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
                     sender,
                     &format!("&6[SW]&r &7{target} already has access to {}.", ws.name),
                 ),
-                Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+                Err(err) => send(
+                    sender,
+                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                ),
             }
         }
         "remove" => {
@@ -874,7 +924,10 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
                     sender,
                     &format!("&6[SW]&r &7{target} was not in {}'s share list.", ws.name),
                 ),
-                Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+                Err(err) => send(
+                    sender,
+                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                ),
             }
         }
         _ => send(
@@ -917,7 +970,10 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
                 &format!("&6[SW]&r &a{verb} &f{clean}&a in your Waystones list."),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -949,7 +1005,10 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
             sender,
             &format!("&6[SW]&r &7You had not discovered {clean}."),
         ),
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -980,7 +1039,10 @@ async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]
             &format!("&6[SW]&r &aPinned &f{clean}&a to the top of your list."),
         ),
         Ok((false, clean)) => send(sender, &format!("&6[SW]&r &eUnpinned &f{clean}&e.")),
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -1033,7 +1095,10 @@ async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
             sender,
             &format!("&6[SW]&r &aUpdated order for &f{clean}&a."),
         ),
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 
@@ -1065,7 +1130,10 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
                 &format!("&6[SW]&r &eRemoved Waystone &f{}&e.", removed.name),
             );
         }
-        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+        Err(err) => send(
+            sender,
+            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+        ),
     }
 }
 

@@ -1154,14 +1154,15 @@ impl WaystoneService {
         false
     }
 
-    fn generate_unique_name(&self, owner_name: &str) -> String {
+    fn generate_unique_name(&mut self, owner_name: &str) -> String {
         let prefix = if owner_name.trim().is_empty() || owner_name.eq_ignore_ascii_case("console") {
             "Waystone"
         } else {
             owner_name.trim()
         };
-        for idx in 1..10_000 {
-            let candidate = format!("{prefix} #{idx}");
+        for _ in 0..10_000 {
+            self.snapshot.next_auto_index = self.snapshot.next_auto_index.saturating_add(1);
+            let candidate = format!("{prefix} #{}", self.snapshot.next_auto_index);
             if self.waystone_by_name(&candidate).is_none() {
                 return candidate;
             }
@@ -1405,6 +1406,32 @@ mod tests {
         assert_eq!(reloaded.waystone_count(), 3);
         assert_eq!(reloaded.warp_plate_count(), 1);
         assert!(reloaded.revision() >= 6);
+    }
+
+    #[test]
+    fn auto_generated_names_never_collide_with_recently_broken_waystone() {
+        let (_dir, mut svc) = test_service(Config::default());
+        let alice = Uuid::new_v4();
+
+        let ws1 = svc
+            .place_waystone(place_req(None, 0, alice, "Alice"))
+            .expect("first auto-named");
+        assert_eq!(ws1.name, "Alice #1");
+
+        svc.remove_waystone(ws1.id, Some(alice), false)
+            .expect("remove ws1");
+
+        // Next unnamed placement advances to #2 instead of colliding with dropped "Alice #1"
+        let ws2 = svc
+            .place_waystone(place_req(None, 0, alice, "Alice"))
+            .expect("second auto-named");
+        assert_eq!(ws2.name, "Alice #2");
+
+        // Re-placing the dropped "Alice #1" succeeds without duplicate-name collision
+        let ws1_replaced = svc
+            .place_waystone(place_req(Some("Alice #1"), 100, alice, "Alice"))
+            .expect("re-place dropped Alice #1");
+        assert_eq!(ws1_replaced.name, "Alice #1");
     }
 
     #[test]

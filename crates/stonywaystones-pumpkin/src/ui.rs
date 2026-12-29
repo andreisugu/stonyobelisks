@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::TextComponent;
+use pumpkin_plugin_api::common::ClickType;
 use pumpkin_plugin_api::forms::{CustomFormBuilder, FormResponse, SimpleFormBuilder};
 use pumpkin_plugin_api::gui::Gui;
 use pumpkin_plugin_api::item_stack::ItemStack;
@@ -19,19 +20,19 @@ use crate::runtime::{
 /// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
 pub const SLOTS_PER_PAGE: usize = 27;
 
-// Toolbar slot indices on row 4 (slots 27..36)
+// Symmetrical toolbar slot indices on row 4 (slots 27..36)
 /// Previous page button slot.
 pub const SLOT_PREV: u32 = 27;
 /// Current waystone visibility toggle slot (owners/managers).
 pub const SLOT_VISIBILITY: u32 = 29;
 /// Current waystone protection toggle slot (owners/managers).
 pub const SLOT_PROTECTION: u32 = 30;
+/// Centered page info indicator slot.
+pub const SLOT_INFO: u32 = 31;
 /// Current waystone rename prompt button slot (owners/managers).
-pub const SLOT_RENAME: u32 = 31;
+pub const SLOT_RENAME: u32 = 32;
 /// Current waystone share-with-players prompt button slot (owners/managers).
-pub const SLOT_SHARE: u32 = 32;
-/// Page info indicator slot.
-pub const SLOT_INFO: u32 = 33;
+pub const SLOT_SHARE: u32 = 33;
 /// Next page button slot.
 pub const SLOT_NEXT: u32 = 35;
 
@@ -134,11 +135,17 @@ pub async fn open_java_chest_gui(
     };
 
     let title = if linking_plate.is_some() {
-        format!("&5Link Warp Plate &8({}/{})", slice.page, slice.total_pages)
+        format!(
+            "&5&lLink Warp Plate &8({}/{})",
+            slice.page, slice.total_pages
+        )
     } else if let Some(ref src) = source_ws {
-        format!("&6{} &8({}/{})", src.name, slice.page, slice.total_pages)
+        format!("&8&l{} &8({}/{})", src.name, slice.page, slice.total_pages)
     } else {
-        format!("&6StonyWaystones &8({}/{})", slice.page, slice.total_pages)
+        format!(
+            "&8&lStonyWaystones &8({}/{})",
+            slice.page, slice.total_pages
+        )
     };
 
     let gui = Gui::new(
@@ -266,22 +273,34 @@ pub async fn open_java_chest_gui(
     .await;
     gui.set_item(SLOT_INFO, info_item).await;
 
+    let new_session = GuiSession {
+        source_waystone,
+        linking_plate,
+        used_warp_stone,
+        used_warp_scroll,
+        page: slice.page,
+        total_pages: slice.total_pages,
+        slot_targets,
+        can_manage_source,
+    };
+
+    // Guard against `OnInventoryClose` fired by replacing an already-open screen:
+    // mark player as transitioning, open the new GUI, then store the active session.
+    if let Ok(mut opening) = runtime.opening_gui.lock() {
+        opening.insert(player_uuid);
+    }
     if let Ok(mut guis) = runtime.guis.lock() {
-        guis.insert(
-            player_uuid,
-            GuiSession {
-                source_waystone,
-                linking_plate,
-                used_warp_stone,
-                used_warp_scroll,
-                page: slice.page,
-                slot_targets,
-                can_manage_source,
-            },
-        );
+        guis.insert(player_uuid, new_session.clone());
     }
 
     player.open_gui(gui).await;
+
+    if let Ok(mut guis) = runtime.guis.lock() {
+        guis.insert(player_uuid, new_session);
+    }
+    if let Ok(mut opening) = runtime.opening_gui.lock() {
+        opening.remove(&player_uuid);
+    }
 }
 
 /// Handles a click inside an open StonyWaystones Chest GUI.
@@ -289,7 +308,7 @@ pub async fn handle_gui_click(
     runtime: &Arc<Runtime>,
     player: &Player,
     raw_slot: i16,
-    is_right_click: bool,
+    click_type: ClickType,
 ) -> bool {
     let player_uuid = Runtime::uuid_of(player);
     let session = {
@@ -306,11 +325,21 @@ pub async fn handle_gui_click(
         return true;
     }
     let slot = raw_slot as u32;
+    let is_plain_left = click_type == ClickType::Left;
+    let is_plain_right = click_type == ClickType::Right;
+
+    // Ignore shift-clicks, drop keys, number keys, etc. (still cancelled to preserve anti-theft).
+    if !is_plain_left && !is_plain_right {
+        return true;
+    }
 
     if (slot as usize) < session.slot_targets.len() {
         let target_id = session.slot_targets[slot as usize];
 
         if let Some(plate_id) = session.linking_plate {
+            if !is_plain_left {
+                return true;
+            }
             let is_manager = Runtime::is_manager(player).await;
             let res = {
                 let Ok(mut svc) = runtime.service.lock() else {
@@ -331,14 +360,17 @@ pub async fn handle_gui_click(
             match res {
                 Ok((plate_name, target_name)) => Runtime::send_player(
                     player,
-                    &format!("&6[SW]&r &aLinked Warp Plate &f{plate_name}&a -> &f{target_name}&a."),
+                    &format!("&6[SW]&r &aLinked &f{plate_name}&a -> &f{target_name}&a."),
                 ),
-                Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                Err(err) => Runtime::send_player(
+                    player,
+                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                ),
             }
             return true;
         }
 
-        if is_right_click {
+        if is_plain_right {
             let player_name = player.get_name();
             let toggle = {
                 let Ok(mut svc) = runtime.service.lock() else {
@@ -381,8 +413,16 @@ pub async fn handle_gui_click(
                     consume_one_matching_hand_item(player, "warp_scroll").await;
                 }
             }
-            Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+            Err(err) => Runtime::send_player(
+                player,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            ),
         }
+        return true;
+    }
+
+    // Toolbar slots respond only to plain left-click.
+    if !is_plain_left {
         return true;
     }
 
@@ -399,7 +439,7 @@ pub async fn handle_gui_click(
             )
             .await;
         }
-        SLOT_NEXT => {
+        SLOT_NEXT if session.page < session.total_pages => {
             open_java_chest_gui(
                 runtime,
                 player,
@@ -442,7 +482,10 @@ pub async fn handle_gui_click(
                         )
                         .await;
                     }
-                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
             }
         }
@@ -472,7 +515,10 @@ pub async fn handle_gui_click(
                         )
                         .await;
                     }
-                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
             }
         }
@@ -740,7 +786,10 @@ pub async fn handle_bedrock_form_response(
                             player,
                             &format!("&6[SW]&r &aLinked Warp Plate &f{}&a.", p.name),
                         ),
-                        Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                        Err(err) => Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        ),
                     }
                     return;
                 }
@@ -753,7 +802,10 @@ pub async fn handle_bedrock_form_response(
                             consume_one_matching_hand_item(player, "warp_scroll").await;
                         }
                     }
-                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                    Err(err) => Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    ),
                 }
             } else if has_manage_button
                 && idx == targets.len()
@@ -788,20 +840,29 @@ pub async fn handle_bedrock_form_response(
                         && let Err(err) =
                             svc.rename_waystone(waystone_id, Some(player_uuid), is_manager, name)
                     {
-                        Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                        Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
                         return;
                     }
                 }
                 if let Err(err) =
                     svc.set_visibility(waystone_id, Some(player_uuid), is_manager, vis)
                 {
-                    Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                    Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    );
                     return;
                 }
                 if let Err(err) =
                     svc.set_protected(waystone_id, Some(player_uuid), is_manager, protected)
                 {
-                    Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                    Runtime::send_player(
+                        player,
+                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    );
                     return;
                 }
                 let existing: Vec<String> = svc

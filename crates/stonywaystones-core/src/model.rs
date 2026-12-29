@@ -119,48 +119,48 @@ impl WaystoneVariant {
         }
     }
 
-    /// Vanilla block placed for the lower half of the 2-block monument.
+    /// Vanilla block placed for the lower half of the 2-block carved monolith.
     #[must_use]
     pub const fn base_block(self) -> &'static str {
         match self {
-            Self::StoneBrick => "minecraft:chiseled_stone_bricks",
+            Self::StoneBrick => "minecraft:stone_bricks",
             Self::Andesite => "minecraft:polished_andesite",
+            Self::Sandstone => "minecraft:cut_sandstone",
+            Self::RedSandstone => "minecraft:cut_red_sandstone",
+            Self::Mossy => "minecraft:mossy_cobblestone",
+            Self::Deepslate => "minecraft:deepslate_bricks",
+            Self::NetherBrick => "minecraft:nether_bricks",
+            Self::Blackstone => "minecraft:polished_blackstone_bricks",
+            Self::Prismarine => "minecraft:prismarine_bricks",
+            Self::Quartz => "minecraft:quartz_pillar",
+            Self::Copper => "minecraft:cut_copper",
+            Self::Tuff => "minecraft:tuff_bricks",
+        }
+    }
+
+    /// Vanilla chiseled/carved block placed for the upper crown of the 2-block monolith.
+    #[must_use]
+    pub const fn top_block(self) -> &'static str {
+        match self {
+            Self::StoneBrick => "minecraft:chiseled_stone_bricks",
+            Self::Andesite => "minecraft:lodestone",
             Self::Sandstone => "minecraft:chiseled_sandstone",
             Self::RedSandstone => "minecraft:chiseled_red_sandstone",
             Self::Mossy => "minecraft:mossy_stone_bricks",
             Self::Deepslate => "minecraft:chiseled_deepslate",
             Self::NetherBrick => "minecraft:chiseled_nether_bricks",
             Self::Blackstone => "minecraft:chiseled_polished_blackstone",
-            Self::Prismarine => "minecraft:prismarine_bricks",
+            Self::Prismarine => "minecraft:dark_prismarine",
             Self::Quartz => "minecraft:chiseled_quartz_block",
             Self::Copper => "minecraft:chiseled_copper",
-            Self::Tuff => "minecraft:chiseled_tuff",
+            Self::Tuff => "minecraft:chiseled_tuff_bricks",
         }
     }
 
-    /// Vanilla block placed for the upper crown of the 2-block monument.
-    #[must_use]
-    pub const fn top_block(self) -> &'static str {
-        match self {
-            Self::StoneBrick => "minecraft:stone_brick_wall",
-            Self::Andesite => "minecraft:andesite_wall",
-            Self::Sandstone => "minecraft:sandstone_wall",
-            Self::RedSandstone => "minecraft:red_sandstone_wall",
-            Self::Mossy => "minecraft:mossy_stone_brick_wall",
-            Self::Deepslate => "minecraft:deepslate_brick_wall",
-            Self::NetherBrick => "minecraft:nether_brick_wall",
-            Self::Blackstone => "minecraft:polished_blackstone_brick_wall",
-            Self::Prismarine => "minecraft:prismarine_wall",
-            Self::Quartz => "minecraft:quartz_pillar",
-            Self::Copper => "minecraft:copper_bulb",
-            Self::Tuff => "minecraft:tuff_brick_wall",
-        }
-    }
-
-    /// Item registry key used for the craftable Waystone item itself.
+    /// Item registry key used for the craftable Waystone item itself (shows the carved crown face).
     #[must_use]
     pub const fn item_material(self) -> &'static str {
-        self.base_block()
+        self.top_block()
     }
 }
 
@@ -515,6 +515,9 @@ pub struct StoreSnapshot {
     pub schema_version: u32,
     /// Monotonic revision incremented on every mutation.
     pub revision: u64,
+    /// Monotonic counter for auto-generated Waystone names (prevents collisions after breaking).
+    #[serde(default)]
+    pub next_auto_index: u64,
     /// Placed waystones keyed by UUID string for stable JSON diffs.
     #[serde(default)]
     pub waystones: BTreeMap<Uuid, Waystone>,
@@ -531,6 +534,7 @@ impl Default for StoreSnapshot {
         Self {
             schema_version: SCHEMA_VERSION,
             revision: 0,
+            next_auto_index: 0,
             waystones: BTreeMap::new(),
             warp_plates: BTreeMap::new(),
             players: BTreeMap::new(),
