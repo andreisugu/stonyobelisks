@@ -26,10 +26,10 @@ use tracing::{error, info};
 
 use crate::runtime::Runtime;
 
-/// Command aliases exposed by StonyWaystones.
-pub(crate) const COMMAND_NAMES: [&str; 3] = ["waystones", "ws", "stonywaystones"];
+/// Command aliases exposed by StonyWaystones (avoids colliding with `/ws` walk-speed plugins).
+pub(crate) const COMMAND_NAMES: [&str; 4] = ["waystones", "sws", "waystone", "stonywaystones"];
 
-/// Permission to open physical Waystones, travel items, Warp Plates, and personal `/ws` commands.
+/// Permission to open physical Waystones, travel items, Warp Plates, and personal `/sws` commands.
 pub(crate) const USE_PERM: &str = "stonywaystones:use";
 /// Permission to place Waystones and Warp Plates.
 pub(crate) const PLACE_PERM: &str = "stonywaystones:place";
@@ -41,13 +41,13 @@ pub(crate) const EDIT_PROTECTION_PERM: &str = "stonywaystones:edit.protection";
 pub(crate) const EDIT_SHARE_PERM: &str = "stonywaystones:edit.share";
 /// Permission to set a Waystone to `Public` (global server visibility).
 pub(crate) const VISIBILITY_PUBLIC_PERM: &str = "stonywaystones:visibility.public";
-/// Permission to warp anywhere via `/ws warp <name>`.
+/// Permission to warp anywhere via `/sws warp <name>`.
 pub(crate) const COMMAND_WARP_PERM: &str = "stonywaystones:command.warp";
-/// Permission to open the Waystones GUI anywhere via `/ws menu`.
+/// Permission to open the Waystones GUI anywhere via `/sws menu`.
 pub(crate) const COMMAND_MENU_PERM: &str = "stonywaystones:command.menu";
 /// Manager role: bypasses ownership, visibility, protection, limits, and travel restrictions.
 pub(crate) const MANAGE_PERM: &str = "stonywaystones:manage";
-/// Full administrative access (`/ws reload`, `/ws rebuild`, implies `manage`).
+/// Full administrative access (`/sws reload`, `/sws rebuild`, implies `manage`).
 pub(crate) const ADMIN_PERM: &str = "stonywaystones:admin";
 /// Bypass XP warp costs.
 pub(crate) const BYPASS_COST_PERM: &str = "stonywaystones:bypass.cost";
@@ -278,7 +278,7 @@ fn register_permissions(
     let perms = [
         (
             USE_PERM,
-            "Use physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal /ws commands",
+            "Use physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal /sws commands",
             PermissionDefault::Allow,
             Vec::new(),
         ),
@@ -314,13 +314,13 @@ fn register_permissions(
         ),
         (
             COMMAND_WARP_PERM,
-            "Warp anywhere via /ws warp <name>",
+            "Warp anywhere via /sws warp <name>",
             policy_default(policy.allow_command_warp),
             Vec::new(),
         ),
         (
             COMMAND_MENU_PERM,
-            "Open the Waystones GUI anywhere via /ws menu",
+            "Open the Waystones GUI anywhere via /sws menu",
             policy_default(policy.allow_command_menu),
             Vec::new(),
         ),
@@ -415,7 +415,7 @@ fn register_permissions(
         ),
         (
             ADMIN_PERM,
-            "Full administrative control over StonyWaystones (/ws reload, /ws rebuild)",
+            "Full administrative control over StonyWaystones (/sws reload, /sws rebuild)",
             PermissionDefault::Op(PermissionLevel::Three),
             vec![PermissionChild {
                 node: MANAGE_PERM.to_owned(),

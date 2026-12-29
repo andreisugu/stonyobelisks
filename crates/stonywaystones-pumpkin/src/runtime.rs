@@ -24,7 +24,7 @@ use crate::{
 /// Active Chest GUI state for one Java player.
 #[derive(Debug, Clone)]
 pub struct GuiSession {
-    /// Physical Waystone the player opened the GUI from (`None` if opened via Warp Stone / Scroll / `/ws`).
+    /// Physical Waystone the player opened the GUI from (`None` if opened via Warp Stone / Scroll / `/sws`).
     pub source_waystone: Option<Uuid>,
     /// Optional Warp Plate being linked by this GUI session.
     pub linking_plate: Option<Uuid>,
@@ -718,9 +718,15 @@ impl Runtime {
             player.add_experience_levels(-(cost.xp_levels as i32)).await;
         }
 
-        player
-            .teleport_world(dest_world, landing, Some(target_ws.pos.yaw), Some(0.0))
-            .await;
+        if same_dimension {
+            player
+                .teleport(landing, Some(target_ws.pos.yaw), Some(0.0), dest_world)
+                .await;
+        } else {
+            player
+                .teleport_world(dest_world, landing, Some(target_ws.pos.yaw), Some(0.0))
+                .await;
+        }
 
         if bring_vehicle && let Some(v) = vehicle {
             player_entity.set_vehicle(Some(v)).await;

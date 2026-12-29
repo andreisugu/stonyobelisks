@@ -146,7 +146,7 @@ impl WaystoneService {
         &self.config
     }
 
-    /// Replaces the active configuration (used by `/ws reload`).
+    /// Replaces the active configuration (used by `/sws reload`).
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
     }
@@ -1053,7 +1053,7 @@ impl WaystoneService {
         self.remove_waystone_inner(id, actor_uuid, is_manager, true)
     }
 
-    /// Removes a waystone via a remote command (`/ws remove`), strictly requiring owner or manager
+    /// Removes a waystone via a remote command (`/sws remove`), strictly requiring owner or manager
     /// (`can_edit`) even when the waystone is unprotected.
     pub fn remove_waystone_by_command(
         &mut self,

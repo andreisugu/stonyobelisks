@@ -31,9 +31,9 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PolicyConfig {
-    /// Allow non-OP players to warp anywhere via `/ws warp <name>`.
+    /// Allow non-OP players to warp anywhere via `/sws warp <name>`.
     pub allow_command_warp: bool,
-    /// Allow non-OP players to open the Waystones GUI anywhere via `/ws menu`.
+    /// Allow non-OP players to open the Waystones GUI anywhere via `/sws menu`.
     pub allow_command_menu: bool,
     /// Allow non-OP owners to set their Waystones to `Public`.
     pub allow_public_visibility: bool,
@@ -284,7 +284,7 @@ impl Config {
 
 /// Commented default `config.toml` written on first load.
 pub const DEFAULT_CONFIG_TOML: &str = r#"# StonyWaystones configuration (clean-room Waystones for PumpkinMC)
-# Run `/ws reload` after editing to hot-reload settings.
+# Run `/sws reload` after editing to hot-reload settings.
 
 [general]
 # Default visibility for newly placed waystones: "discoverable", "public", or "private".
@@ -295,7 +295,7 @@ default_protected = true
 display_nameplates = true
 # Display floating TextDisplay nameplates above placed warp plates.
 display_warp_plate_nameplates = true
-# Show X/Y/Z coordinates in GUI tooltips and `/ws list`.
+# Show X/Y/Z coordinates in GUI tooltips and `/sws list`.
 show_coordinates_in_gui = true
 # List global/public waystones ahead of discovered/private ones.
 public_first_in_gui = true
@@ -308,9 +308,9 @@ pedestal_block_icon = true
 
 [policy]
 # Standalone server defaults (also used as initial defaults when StonyPerms is installed).
-# Allow non-OP players to warp anywhere via `/ws warp <name>`.
+# Allow non-OP players to warp anywhere via `/sws warp <name>`.
 allow_command_warp = false
-# Allow non-OP players to open the Waystones GUI anywhere via `/ws menu`.
+# Allow non-OP players to open the Waystones GUI anywhere via `/sws menu`.
 allow_command_menu = false
 # Allow non-OP owners to set a Waystone to "public" (global visibility).
 allow_public_visibility = false

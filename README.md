@@ -19,40 +19,40 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
   - **Return Scroll** — single-use scroll back to your last used Waystone.
   - **Bound Scroll** — sneak + right-click a Waystone to bind; right-click anywhere later to warp directly.
   - **Warp Plate (8 variants)** — placeable pressure plate (`blackstone`, `stone`, `gold`, `iron`, `oak`, `spruce`, `crimson`, `warped`) with a floating `TextDisplay` hologram (`→ <Waystone>` or `Unlinked`). Sneak + right-click to link to any Waystone; step on it to warp automatically.
-- **Toggleable Floating Holograms:** Toggle Waystone and Warp Plate holograms globally (`general.display_nameplates` / `general.display_warp_plate_nameplates` in `config.toml`), per-monument/per-plate in the Chest GUI (`glow_ink_sac` / `ink_sac` in slot `34`), in the Bedrock `CustomForm`, or via `/ws hologram "<name>" <on|off>`.
+- **Toggleable Floating Holograms:** Toggle Waystone and Warp Plate holograms globally (`general.display_nameplates` / `general.display_warp_plate_nameplates` in `config.toml`), per-monument/per-plate in the Chest GUI (`glow_ink_sac` / `ink_sac` in slot `34`), in the Bedrock `CustomForm`, or via `/sws hologram "<name>" <on|off>`.
 - **Dual Native UI:**
   - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle).
   - **Bedrock Edition:** Native `SimpleForm` destination picker and `CustomForm` Waystone editor.
 - **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels).
 
-## Commands (`/waystones`, `/ws`, `/stonywaystones`)
+## Commands (`/waystones`, `/sws`, `/waystone`, `/stonywaystones`)
 
 | Command | Description |
 | :--- | :--- |
-| `/ws help [1\|2]` | Show paginated command help |
-| `/ws menu` | Open the Waystones Chest GUI / Bedrock Form |
-| `/ws list [page]` | List visible Waystones in chat |
-| `/ws warp <name>` | Teleport to a visible Waystone |
-| `/ws pin <name>` | Pin/unpin a Waystone to the top of your list |
-| `/ws hide\|unhide <name>` | Hide or restore a Waystone in your GUI |
-| `/ws forget <name>` | Forget a discovered Waystone |
-| `/ws reorder <name> <up\|down\|top>` | Customize your personal Waystone order |
-| `/ws rename "<waystone>" "<new-name>"` | Rename a Waystone you own |
-| `/ws icon "<waystone>" [item\|reset]` | Set or reset a Waystone's GUI icon (or drag any item onto it in the GUI!) |
-| `/ws visibility "<waystone>" <discoverable\|public\|private>` | Change Waystone visibility |
-| `/ws protect "<waystone>" <on\|off>` | Toggle break & explosion protection |
-| `/ws hologram "<name>" <on\|off>` | Show or hide a Waystone or Warp Plate floating hologram |
-| `/ws share "<waystone>" <add\|remove\|list> [player]` | Manage private share list |
-| `/ws remove <name>` | Dismantle a Waystone cleanly |
-| `/ws info` | Display version, storage counts, and active settings |
-| `/ws give <player> <item> [variant] [amount]` | Give Waystones, Warp Stones, Scrolls, or Warp Plates (`stonywaystones:manage`) |
-| `/ws place "<name>" [variant]` | Place a Waystone at your feet (`stonywaystones:manage`) |
-| `/ws rebuild` | Recreate all Waystone monuments & nameplates from storage (`stonywaystones:admin`) |
-| `/ws reload` | Hot-reload `config.toml` and sync nameplates (`stonywaystones:admin`) |
+| `/sws help [1\|2]` | Show paginated command help |
+| `/sws menu` | Open the Waystones Chest GUI / Bedrock Form |
+| `/sws list [page]` | List visible Waystones in chat |
+| `/sws warp <name>` | Teleport to a visible Waystone |
+| `/sws pin <name>` | Pin/unpin a Waystone to the top of your list |
+| `/sws hide\|unhide <name>` | Hide or restore a Waystone in your GUI |
+| `/sws forget <name>` | Forget a discovered Waystone |
+| `/sws reorder <name> <up\|down\|top>` | Customize your personal Waystone order |
+| `/sws rename "<waystone>" "<new-name>"` | Rename a Waystone you own |
+| `/sws icon "<waystone>" [item\|reset]` | Set or reset a Waystone's GUI icon (or drag any item onto it in the GUI!) |
+| `/sws visibility "<waystone>" <discoverable\|public\|private>` | Change Waystone visibility |
+| `/sws protect "<waystone>" <on\|off>` | Toggle break & explosion protection |
+| `/sws hologram "<name>" <on\|off>` | Show or hide a Waystone or Warp Plate floating hologram |
+| `/sws share "<waystone>" <add\|remove\|list> [player]` | Manage private share list |
+| `/sws remove <name>` | Dismantle a Waystone cleanly |
+| `/sws info` | Display version, storage counts, and active settings |
+| `/sws give <player> <item> [variant] [amount]` | Give Waystones, Warp Stones, Scrolls, or Warp Plates (`stonywaystones:manage`) |
+| `/sws place "<name>" [variant]` | Place a Waystone at your feet (`stonywaystones:manage`) |
+| `/sws rebuild` | Recreate all Waystone monuments & nameplates from storage (`stonywaystones:admin`) |
+| `/sws reload` | Hot-reload `config.toml` and sync nameplates (`stonywaystones:admin`) |
 
 ## Permissions & Standalone `[policy]`
 
-On **standalone PumpkinMC servers** (without a permissions plugin), configure defaults and non-OP managers directly under `[policy]` in `config.toml` and run `/ws reload`:
+On **standalone PumpkinMC servers** (without a permissions plugin), configure defaults and non-OP managers directly under `[policy]` in `config.toml` and run `/sws reload`:
 
 - `allow_command_warp = false`, `allow_command_menu = false`, `allow_public_visibility = false`
 - `allow_edit_visibility = true`, `allow_edit_protection = true`, `allow_edit_share = true`
@@ -62,23 +62,23 @@ With **StonyPerms** (or Pumpkin's built-in permissions), all **15** nodes auto-d
 
 | Node | Default | Description |
 | :--- | :--- | :--- |
-| `stonywaystones:use` | `allow` | Physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal `/ws` commands (`help`, `info`, `list`, `pin`, `hide`, `unhide`, `forget`, `reorder`, `rename`, `remove`) |
+| `stonywaystones:use` | `allow` | Physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal `/sws` commands (`help`, `info`, `list`, `pin`, `hide`, `unhide`, `forget`, `reorder`, `rename`, `remove`) |
 | `stonywaystones:place` | `allow` | Place craftable Waystones and Warp Plates |
 | `stonywaystones:edit.visibility` | `allow` | Change owned Waystone visibility (`Discoverable` ↔ `Private`) |
 | `stonywaystones:edit.protection` | `allow` | Toggle break & explosion protection on owned Waystones |
 | `stonywaystones:edit.share` | `allow` | Manage the private share list on owned Waystones |
 | `stonywaystones:visibility.public` | `op 2` | Set a Waystone to `Public` (global visibility) |
-| `stonywaystones:command.warp` | `op 2` | Warp anywhere via `/ws warp <name>` |
-| `stonywaystones:command.menu` | `op 2` | Open the Waystones GUI anywhere via `/ws menu` |
+| `stonywaystones:command.warp` | `op 2` | Warp anywhere via `/sws warp <name>` |
+| `stonywaystones:command.menu` | `op 2` | Open the Waystones GUI anywhere via `/sws menu` |
 | `stonywaystones:bypass.cost` | `op 2` | Bypass XP level warp costs |
 | `stonywaystones:bypass.cooldown` | `op 2` | Bypass warp cooldowns and warmups |
 | `stonywaystones:bypass.dimension` | `op 2` | Bypass cross-dimension rules and dimension blacklists |
 | `stonywaystones:bypass.combat` | `op 2` | Bypass combat-tag and nearby-monster checks |
 | `stonywaystones:bypass.limit` | `op 2` | Bypass per-player and server-wide placement limits |
-| `stonywaystones:manage` | `op 3` | Implies all 13 nodes above + `/ws give`, `/ws place`, manage/break any Waystone |
-| `stonywaystones:admin` | `op 3` | Implies `manage` + `/ws reload`, `/ws rebuild` |
+| `stonywaystones:manage` | `op 3` | Implies all 13 nodes above + `/sws give`, `/sws place`, manage/break any Waystone |
+| `stonywaystones:admin` | `op 3` | Implies `manage` + `/sws reload`, `/sws rebuild` |
 
-By default, survival players travel via physical Waystones, Warp Stones, Scrolls, and Warp Plates rather than `/ws warp` / `/ws menu`, and cycle owned Waystones between `Discoverable` and `Private`. Grant `stonywaystones:command.warp`, `stonywaystones:command.menu`, or `stonywaystones:visibility.public` to relax those defaults.
+By default, survival players travel via physical Waystones, Warp Stones, Scrolls, and Warp Plates rather than `/sws warp` / `/sws menu`, and cycle owned Waystones between `Discoverable` and `Private`. Grant `stonywaystones:command.warp`, `stonywaystones:command.menu`, or `stonywaystones:visibility.public` to relax those defaults.
 
 ## Building & Testing
 

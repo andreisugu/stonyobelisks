@@ -1,4 +1,4 @@
-//! The `/waystones`, `/ws`, and `/stonywaystones` Brigadier command trees.
+//! The `/waystones`, `/sws`, and `/stonywaystones` Brigadier command trees.
 //!
 //! Each root alias is registered independently (avoiding Mojang MC-165562 root redirects),
 //! and every subcommand uses real Brigadier literal + per-argument nodes so Pumpkin's
@@ -24,7 +24,7 @@ use crate::runtime::Runtime;
 use crate::ui;
 use crate::{ADMIN_PERM, USE_PERM};
 
-/// Curated vanilla item IDs suggested for `/ws icon <waystone> <item>`.
+/// Curated vanilla item IDs suggested for `/sws icon <waystone> <item>`.
 const CURATED_ICONS: &[&str] = &[
     "beacon",
     "diamond_block",
@@ -46,7 +46,7 @@ const CURATED_ICONS: &[&str] = &[
     "end_crystal",
 ];
 
-/// Builds a standalone Brigadier command tree for a single root name (`waystones`, `ws`, or `stonywaystones`).
+/// Builds a standalone Brigadier command tree for a single root name (`waystones`, `sws`, `waystone`, or `stonywaystones`).
 pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
     let names = vec![root_name.to_owned()];
     let root = Command::new(&names, "Manage and travel between craftable StonyWaystones").execute(
@@ -566,7 +566,7 @@ impl CommandHandler for WarpExec {
             .map(|s| strip_outer_quotes(&s))
             .unwrap_or_default();
         if target_name.is_empty() {
-            send(&sender, "&6[SW]&r &cUsage: &b/ws warp <waystone>");
+            send(&sender, "&6[SW]&r &cUsage: &b/sws warp <waystone>");
             return Ok(1);
         }
         let ident = sender_identity(&self.runtime, &sender).await;
@@ -1324,7 +1324,7 @@ pub(crate) fn matches_suggestion_prefix(candidate: &str, remaining: &str) -> boo
     cand_unquoted.starts_with(rem_unquoted)
 }
 
-/// Extracts the `<waystone>` argument from an input line like `/ws share "Alpha Base" remove Al`.
+/// Extracts the `<waystone>` argument from an input line like `/sws share "Alpha Base" remove Al`.
 pub(crate) fn extract_share_target_from_input(input: &str) -> Option<String> {
     let trimmed = input
         .trim_start()
@@ -1463,77 +1463,77 @@ fn send_help(sender: &CommandSender, page: usize) {
     if page == 1 {
         send(
             sender,
-            "&b/ws menu &8- &7Open the Waystones GUI / Bedrock Form",
+            "&b/sws menu &8- &7Open the Waystones GUI / Bedrock Form",
         );
         send(
             sender,
-            "&b/ws list [page] &8- &7List your visible Waystones",
+            "&b/sws list [page] &8- &7List your visible Waystones",
         );
         send(
             sender,
-            "&b/ws warp <name> &8- &7Teleport to a discovered/public Waystone",
+            "&b/sws warp <name> &8- &7Teleport to a discovered/public Waystone",
         );
         send(
             sender,
-            "&b/ws info &8- &7Show plugin version, storage counts, and settings",
+            "&b/sws info &8- &7Show plugin version, storage counts, and settings",
         );
         send(
             sender,
-            "&b/ws pin <name> &8- &7Pin or unpin a Waystone to the top",
+            "&b/sws pin <name> &8- &7Pin or unpin a Waystone to the top",
         );
         send(
             sender,
-            "&b/ws hide|unhide <name> &8- &7Hide or show a Waystone in your GUI",
+            "&b/sws hide|unhide <name> &8- &7Hide or show a Waystone in your GUI",
         );
         send(
             sender,
-            "&b/ws forget <name> &8- &7Forget a discovered Waystone",
+            "&b/sws forget <name> &8- &7Forget a discovered Waystone",
         );
         send(
             sender,
-            "&b/ws reorder <name> <up|down|top> &8- &7Customize your list order",
+            "&b/sws reorder <name> <up|down|top> &8- &7Customize your list order",
         );
-        send(sender, "&7Next: &b/ws help 2 &7(Owner and Admin commands)");
+        send(sender, "&7Next: &b/sws help 2 &7(Owner and Admin commands)");
     } else {
         send(
             sender,
-            "&b/ws give <player> <item> [variant] [amount] &8- &7Give travel items",
+            "&b/sws give <player> <item> [variant] [amount] &8- &7Give travel items",
         );
         send(
             sender,
-            "&b/ws place <name> [variant] &8- &7Place a Waystone at your feet",
+            "&b/sws place <name> [variant] &8- &7Place a Waystone at your feet",
         );
         send(
             sender,
-            "&b/ws rename <waystone> <new-name> &8- &7Rename a Waystone",
+            "&b/sws rename <waystone> <new-name> &8- &7Rename a Waystone",
         );
         send(
             sender,
-            "&b/ws icon <waystone> [item|reset] &8- &7Set or reset GUI icon",
+            "&b/sws icon <waystone> [item|reset] &8- &7Set or reset GUI icon",
         );
         send(
             sender,
-            "&b/ws visibility <name> <discoverable|public|private> &8- &7Set visibility",
+            "&b/sws visibility <name> <discoverable|public|private> &8- &7Set visibility",
         );
         send(
             sender,
-            "&b/ws protect <name> <on|off> &8- &7Toggle break and explosion protection",
+            "&b/sws protect <name> <on|off> &8- &7Toggle break and explosion protection",
         );
         send(
             sender,
-            "&b/ws hologram <name> <on|off> &8- &7Show or hide a Waystone or Warp Plate hologram",
+            "&b/sws hologram <name> <on|off> &8- &7Show or hide a Waystone or Warp Plate hologram",
         );
         send(
             sender,
-            "&b/ws share <name> <add|remove|list> [player] &8- &7Manage private shares",
+            "&b/sws share <name> <add|remove|list> [player] &8- &7Manage private shares",
         );
         send(
             sender,
-            "&b/ws remove <name> &8- &7Dismantle a Waystone cleanly",
+            "&b/sws remove <name> &8- &7Dismantle a Waystone cleanly",
         );
         send(
             sender,
-            "&b/ws rebuild &8| &b/ws reload &8- &7Rebuild monuments or reload config.toml",
+            "&b/sws rebuild &8| &b/sws reload &8- &7Rebuild monuments or reload config.toml",
         );
     }
 }
@@ -1708,7 +1708,7 @@ async fn cmd_place(
         return;
     }
     let Some(player) = sender.as_player() else {
-        send(sender, "&6[SW]&r &cOnly players can run /ws place.");
+        send(sender, "&6[SW]&r &cOnly players can run /sws place.");
         return;
     };
     let variant = match variant_arg {
@@ -2130,7 +2130,7 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, hi
         let verb = if hidden { "hide" } else { "unhide" };
         send(
             sender,
-            &format!("&6[SW]&r &cUsage: &b/ws {verb} <waystone>"),
+            &format!("&6[SW]&r &cUsage: &b/sws {verb} <waystone>"),
         );
         return;
     }
@@ -2167,7 +2167,7 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) 
         return;
     };
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/ws forget <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws forget <waystone>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2202,7 +2202,7 @@ async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
         return;
     };
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/ws pin <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws pin <waystone>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2272,7 +2272,7 @@ async fn cmd_reorder(
 
 async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/ws remove <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws remove <waystone>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2381,7 +2381,7 @@ mod tests {
     #[test]
     fn extracts_share_target_from_quoted_and_unquoted_command_lines() {
         assert_eq!(
-            extract_share_target_from_input("/ws share \"Alpha Base\" remove Al"),
+            extract_share_target_from_input("/sws share \"Alpha Base\" remove Al"),
             Some("Alpha Base".to_owned())
         );
         assert_eq!(
@@ -2393,11 +2393,11 @@ mod tests {
             Some("Bob's \"Den\"".to_owned())
         );
         assert_eq!(
-            extract_share_target_from_input("/ws warp \"Alpha Base\""),
+            extract_share_target_from_input("/sws warp \"Alpha Base\""),
             None
         );
         assert_eq!(
-            extract_share_target_from_input("/ws share \"Unterminated"),
+            extract_share_target_from_input("/sws share \"Unterminated"),
             None
         );
     }

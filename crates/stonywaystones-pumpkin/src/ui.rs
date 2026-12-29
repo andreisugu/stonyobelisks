@@ -972,7 +972,7 @@ async fn open_sign_prompt(
     let Some(fake_pos) = pick_sign_prompt_pos(runtime, player, &world_key) else {
         Runtime::send_player(
             player,
-            "&6[SW]&r &cNo empty space nearby to open the Sign Editor — use &f/ws rename&c or &f/ws share&c.",
+            "&6[SW]&r &cNo empty space nearby to open the Sign Editor — use &f/sws rename&c or &f/sws share&c.",
         );
         return;
     };
