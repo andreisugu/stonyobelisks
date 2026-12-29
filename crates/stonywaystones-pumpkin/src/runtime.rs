@@ -331,7 +331,7 @@ impl Runtime {
         let origin_pos = player.get_position();
         let origin_world = monument::world_key(&player.get_world());
         let origin_coord = BlockCoord::new(
-            origin_world,
+            origin_world.clone(),
             origin_pos.0.floor() as i32,
             origin_pos.1.floor() as i32,
             origin_pos.2.floor() as i32,
@@ -414,7 +414,7 @@ impl Runtime {
         let origin_pos = player.get_position();
         let origin_world = monument::world_key(&player.get_world());
         let origin_coord = BlockCoord::new(
-            origin_world,
+            origin_world.clone(),
             origin_pos.0.floor() as i32,
             origin_pos.1.floor() as i32,
             origin_pos.2.floor() as i32,
@@ -458,19 +458,24 @@ impl Runtime {
 
         monument::play_warp_fx(player, origin_pos);
 
+        // Pumpkin's host API rejects cross-world teleportation for non-player entities
+        // ("Cross-world teleport is not supported for non-player entities"), which would
+        // trap the WASM plugin store if called across dimensions.
+        let same_dimension = origin_world.eq_ignore_ascii_case(&target_ws.pos.coord.world);
+        let bring_vehicle = teleport_vehicle && same_dimension;
         let player_entity = player.as_entity();
-        let vehicle = if teleport_vehicle {
-            player_entity.get_vehicle()
-        } else {
-            None
-        };
+        let vehicle = player_entity.get_vehicle();
+        let left_vehicle_cross_dim = teleport_vehicle && !same_dimension && vehicle.is_some();
 
-        if let Some(ref v) = vehicle
-            && let Some(v_world) = monument::find_world(&self.server, &target_ws.pos.coord.world)
-        {
+        if let Some(ref v) = vehicle {
             v.eject_passengers().await;
-            v.teleport_with_rotation(landing, target_ws.pos.yaw, 0.0, v_world)
-                .await;
+            if bring_vehicle
+                && let Some(v_world) =
+                    monument::find_world(&self.server, &target_ws.pos.coord.world)
+            {
+                v.teleport_with_rotation(landing, target_ws.pos.yaw, 0.0, v_world)
+                    .await;
+            }
         }
 
         if cost.xp_levels > 0 {
@@ -481,8 +486,13 @@ impl Runtime {
             .teleport_world(dest_world, landing, Some(target_ws.pos.yaw), Some(0.0))
             .await;
 
-        if let Some(v) = vehicle {
+        if bring_vehicle && let Some(v) = vehicle {
             player_entity.set_vehicle(Some(v)).await;
+        } else if left_vehicle_cross_dim {
+            Self::send_player(
+                player,
+                "&6[SW]&r &7Your mount stayed behind in the previous dimension.",
+            );
         }
 
         if used_warp_stone && !bypass.cooldown && warp_stone_cd_secs > 0 {

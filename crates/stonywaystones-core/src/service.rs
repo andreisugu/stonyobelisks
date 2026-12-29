@@ -1143,12 +1143,18 @@ impl WaystoneService {
     }
 
     /// Returns whether `coord` is protected against explosions.
+    ///
+    /// For Warp Plates, the supporting block directly underneath (`coord.above()` is a protected
+    /// plate) is also protected so explosions cannot pop the pressure plate off the ground.
     #[must_use]
     pub fn is_explosion_protected(&self, coord: &BlockCoord) -> bool {
         if let Some(ws) = self.waystone_at(coord) {
             return ws.protected;
         }
         if let Some(plate) = self.warp_plate_at(coord) {
+            return plate.protected;
+        }
+        if let Some(plate) = self.warp_plate_at(&coord.above()) {
             return plate.protected;
         }
         false
@@ -1399,6 +1405,8 @@ mod tests {
                 .expect("plate");
             svc.link_warp_plate(plate.id, a.id, Some(alice), false)
                 .expect("link");
+            assert!(svc.is_explosion_protected(&plate.pos.coord));
+            assert!(svc.is_explosion_protected(&plate.pos.coord.below()));
         }
 
         // Reload from disk and verify full fidelity
