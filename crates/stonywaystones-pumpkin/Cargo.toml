@@ -1,0 +1,20 @@
+[package]
+name = "stonywaystones-pumpkin"
+description = "Clean-room craftable Waystones, Warp Stones, Scrolls, and Warp Plates plugin for PumpkinMC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+stonywaystones-core = { path = "../stonywaystones-core" }
+pumpkin-plugin-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+toml.workspace = true

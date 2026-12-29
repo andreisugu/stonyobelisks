@@ -1,0 +1,572 @@
+//! Shared adapter runtime: thread-safe core service, UI session state, warmups, and teleport execution.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use pumpkin_plugin_api::common::Position;
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::{EntityType, Server, TextComponent};
+use stonywaystones_core::{
+    BlockCoord, Config, Error, Result, TravelBypass, TravelRequest, Waystone, WaystoneService,
+};
+use uuid::Uuid;
+
+use crate::monument;
+use crate::{
+    ADMIN_PERM, BYPASS_COMBAT_PERM, BYPASS_COOLDOWN_PERM, BYPASS_COST_PERM, BYPASS_DIMENSION_PERM,
+    BYPASS_LIMIT_PERM, MANAGE_PERM,
+};
+
+/// Active Chest GUI state for one Java player.
+#[derive(Debug, Clone)]
+pub struct GuiSession {
+    /// Physical Waystone the player opened the GUI from (`None` if opened via Warp Stone / Scroll / `/ws`).
+    pub source_waystone: Option<Uuid>,
+    /// Optional Warp Plate being linked by this GUI session.
+    pub linking_plate: Option<Uuid>,
+    /// Whether this GUI was opened via a Warp Stone (triggers Warp Stone cooldown on warp).
+    pub used_warp_stone: bool,
+    /// Whether this GUI was opened via a Warp Scroll (consumes one scroll + waives XP on warp).
+    pub used_warp_scroll: bool,
+    /// Current 1-indexed page number.
+    pub page: usize,
+    /// Waystone UUIDs rendered in slots `0..items.len()` on the current page.
+    pub slot_targets: Vec<Uuid>,
+    /// Whether the player can manage `source_waystone`.
+    pub can_manage_source: bool,
+}
+
+/// Active Bedrock Form state keyed by Pumpkin's returned form ID.
+#[derive(Debug, Clone)]
+pub struct BedrockSession {
+    /// Player UUID who owns this form.
+    pub player_uuid: Uuid,
+    /// Action variant expected when the form submits.
+    pub kind: BedrockFormKind,
+}
+
+/// Variants of Bedrock forms we open.
+#[derive(Debug, Clone)]
+pub enum BedrockFormKind {
+    /// Main waystone list + optional `[Manage This Waystone]` button at the end.
+    WaystoneList {
+        /// Physical source waystone (if any).
+        source_waystone: Option<Uuid>,
+        /// Optional Warp Plate being linked.
+        linking_plate: Option<Uuid>,
+        /// Opened via Warp Stone.
+        used_warp_stone: bool,
+        /// Opened via Warp Scroll.
+        used_warp_scroll: bool,
+        /// Destination IDs corresponding to button indices `0..targets.len()`.
+        targets: Vec<Uuid>,
+        /// Whether a final button opens the owner/manager editor form.
+        has_manage_button: bool,
+    },
+    /// Owner/manager CustomForm editing a specific waystone's name, visibility, protection, and share list.
+    ManageWaystone {
+        /// Waystone being edited.
+        waystone_id: Uuid,
+    },
+}
+
+/// Private chat-capture prompt opened from the Java Chest GUI toolbar (Rename / Share).
+#[derive(Debug, Clone)]
+pub struct ChatPrompt {
+    /// Waystone being modified.
+    pub waystone_id: Uuid,
+    /// What the player's next chat message should do.
+    pub action: ChatPromptAction,
+    /// Expiration timestamp in Unix epoch seconds.
+    pub expires_at: i64,
+}
+
+/// Action to execute when a player replies to a `ChatPrompt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatPromptAction {
+    /// Rename the waystone to the typed line.
+    Rename,
+    /// Add or remove (`-name`) comma-separated usernames from `shared_with`.
+    Share,
+}
+
+/// Scheduled teleport awaiting stand-still warmup completion.
+#[derive(Debug, Clone)]
+pub struct PendingWarmup {
+    /// Destination Waystone UUID.
+    pub target_id: Uuid,
+    /// Origin coordinates captured when warmup began (moving cancels).
+    pub origin_pos: Position,
+    /// Unix epoch seconds when the teleport executes.
+    pub execute_at: i64,
+    /// Whether opened via Warp Stone.
+    pub used_warp_stone: bool,
+    /// Whether opened via Warp Scroll / Return / Bound Scroll (waives XP).
+    pub item_waives_xp: bool,
+}
+
+/// Shared runtime state held inside `Arc<Runtime>`.
+pub struct Runtime {
+    /// Pumpkin server handle.
+    pub server: Server,
+    /// Plugin data directory (`plugins/stonywaystones/`).
+    pub data_dir: PathBuf,
+    /// Core domain & persistence service (never hold this lock across `.await`).
+    pub service: Mutex<WaystoneService>,
+    /// Open Chest GUI sessions keyed by player UUID.
+    pub guis: Mutex<HashMap<Uuid, GuiSession>>,
+    /// Open Bedrock form sessions keyed by form ID.
+    pub bedrock_forms: Mutex<HashMap<u32, BedrockSession>>,
+    /// Pending Java chat-input prompts keyed by player UUID.
+    pub chat_prompts: Mutex<HashMap<Uuid, ChatPrompt>>,
+    /// Last combat damage timestamp (epoch secs) keyed by player UUID.
+    pub combat_tags: Mutex<HashMap<Uuid, i64>>,
+    /// Last Warp Plate trigger timestamp (epoch secs) keyed by player UUID.
+    pub plate_cooldowns: Mutex<HashMap<Uuid, i64>>,
+    /// Active stand-still teleport warmups keyed by player UUID.
+    pub warmups: Mutex<HashMap<Uuid, PendingWarmup>>,
+}
+
+impl Runtime {
+    /// Creates a new `Runtime` backed by `<data_dir>/waystones.json`.
+    pub fn new(server: Server, config: Config, data_dir: PathBuf) -> Result<Self> {
+        let store_path = data_dir.join("waystones.json");
+        let service = WaystoneService::load(store_path, config)?;
+        Ok(Self {
+            server,
+            data_dir,
+            service: Mutex::new(service),
+            guis: Mutex::new(HashMap::new()),
+            bedrock_forms: Mutex::new(HashMap::new()),
+            chat_prompts: Mutex::new(HashMap::new()),
+            combat_tags: Mutex::new(HashMap::new()),
+            plate_cooldowns: Mutex::new(HashMap::new()),
+            warmups: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Current Unix timestamp in seconds.
+    #[must_use]
+    pub fn now_epoch() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    /// Converts a Pumpkin `Player`'s UUID to `uuid::Uuid`.
+    #[must_use]
+    pub fn uuid_of(player: &Player) -> Uuid {
+        monument::from_wit_uuid(player.get_id())
+    }
+
+    /// Sends a prefixed `&`-formatted system message to a player.
+    pub fn send_player(player: &Player, msg: &str) {
+        player.send_system_message(TextComponent::from_legacy_string_with_code(msg, '&'), false);
+    }
+
+    /// Sends an actionbar notification to a player.
+    pub fn send_actionbar(player: &Player, msg: &str) {
+        player.show_actionbar(TextComponent::from_legacy_string_with_code(msg, '&'));
+    }
+
+    /// Checks whether a player holds manager/admin privileges.
+    pub async fn is_manager(player: &Player) -> bool {
+        player.has_permission(MANAGE_PERM.to_owned()).await
+            || player.has_permission(ADMIN_PERM.to_owned()).await
+    }
+
+    /// Resolves all travel permission bypass flags for `player`.
+    pub async fn travel_bypass_for(player: &Player, item_waives_xp: bool) -> TravelBypass {
+        let manager = Self::is_manager(player).await;
+        TravelBypass {
+            cost: manager || player.has_permission(BYPASS_COST_PERM.to_owned()).await,
+            cooldown: manager || player.has_permission(BYPASS_COOLDOWN_PERM.to_owned()).await,
+            dimension: manager
+                || player
+                    .has_permission(BYPASS_DIMENSION_PERM.to_owned())
+                    .await,
+            combat: manager || player.has_permission(BYPASS_COMBAT_PERM.to_owned()).await,
+            manager,
+            item_waives_xp,
+        }
+    }
+
+    /// Checks whether a player bypasses placement limits.
+    pub async fn bypasses_limit(player: &Player) -> bool {
+        Self::is_manager(player).await || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    }
+
+    /// Returns whether any hostile mob is within `radius` blocks of `player`.
+    #[must_use]
+    pub fn has_monsters_nearby(player: &Player, radius: f64) -> bool {
+        if radius <= 0.0 {
+            return false;
+        }
+        let pos = player.get_position();
+        let min: Position = (pos.0 - radius, pos.1 - radius, pos.2 - radius);
+        let max: Position = (pos.0 + radius, pos.1 + radius, pos.2 + radius);
+        let world = player.get_world();
+        world
+            .get_entities_in_box(min, max)
+            .into_iter()
+            .any(|e| is_hostile_entity(e.get_type()))
+    }
+
+    /// Returns the last recorded combat damage timestamp for `player_uuid`.
+    #[must_use]
+    pub fn last_damaged_at(&self, player_uuid: Uuid) -> i64 {
+        self.combat_tags
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&player_uuid).copied())
+            .unwrap_or(0)
+    }
+
+    /// Records a combat damage hit on `player_uuid`.
+    pub fn mark_combat(&self, player_uuid: Uuid) {
+        if let Ok(mut map) = self.combat_tags.lock() {
+            map.insert(player_uuid, Self::now_epoch());
+        }
+    }
+
+    /// Cleans up ephemeral per-player session state on disconnect.
+    pub fn clear_player_sessions(&self, player_uuid: Uuid) {
+        if let Ok(mut g) = self.guis.lock() {
+            g.remove(&player_uuid);
+        }
+        if let Ok(mut p) = self.chat_prompts.lock() {
+            p.remove(&player_uuid);
+        }
+        if let Ok(mut w) = self.warmups.lock() {
+            w.remove(&player_uuid);
+        }
+        if let Ok(mut f) = self.bedrock_forms.lock() {
+            f.retain(|_, s| s.player_uuid != player_uuid);
+        }
+    }
+
+    /// Initiates a warp (either starting a stand-still warmup or teleporting immediately).
+    pub async fn start_warp(
+        &self,
+        player: &Player,
+        target_id: Uuid,
+        used_warp_stone: bool,
+        item_waives_xp: bool,
+    ) -> Result<()> {
+        let player_uuid = Self::uuid_of(player);
+        let player_name = player.get_name();
+        let bypass = Self::travel_bypass_for(player, item_waives_xp).await;
+
+        let (warmup_secs, radius) = {
+            let svc = self
+                .service
+                .lock()
+                .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
+            (
+                svc.config().travel.warmup_seconds,
+                svc.config().travel.monster_check_radius,
+            )
+        };
+
+        let monsters = Self::has_monsters_nearby(player, radius);
+        let origin_pos = player.get_position();
+        let origin_world = monument::world_key(&player.get_world());
+        let origin_coord = BlockCoord::new(
+            origin_world,
+            origin_pos.0.floor() as i32,
+            origin_pos.1.floor() as i32,
+            origin_pos.2.floor() as i32,
+        );
+        let req = TravelRequest {
+            player_uuid,
+            player_name,
+            origin: origin_coord,
+            target_id,
+            player_xp_levels: player.get_experience_level().max(0) as u32,
+            monsters_nearby: monsters,
+            last_damaged_at: self.last_damaged_at(player_uuid),
+            now_epoch: Self::now_epoch(),
+            bypass,
+        };
+
+        let target_name = {
+            let svc = self
+                .service
+                .lock()
+                .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
+            let _ = svc.evaluate_travel(&req)?;
+            svc.get_waystone(target_id)
+                .map(|w| w.name.clone())
+                .ok_or(Error::WaystoneNotFound)?
+        };
+
+        if warmup_secs > 0 && !bypass.cooldown {
+            let execute_at = Self::now_epoch().saturating_add(warmup_secs as i64);
+            if let Ok(mut warmups) = self.warmups.lock() {
+                warmups.insert(
+                    player_uuid,
+                    PendingWarmup {
+                        target_id,
+                        origin_pos,
+                        execute_at,
+                        used_warp_stone,
+                        item_waives_xp,
+                    },
+                );
+            }
+            Self::send_player(
+                player,
+                &format!(
+                    "&6[SW]&r &eChanneling warp to &f{target_name}&e — stand still for &f{warmup_secs}s&e..."
+                ),
+            );
+            return Ok(());
+        }
+
+        self.execute_warp_now(player, target_id, used_warp_stone, item_waives_xp)
+            .await
+    }
+
+    /// Executes validation, XP deduction, ridden-vehicle transfer, teleportation, and FX right now.
+    pub async fn execute_warp_now(
+        &self,
+        player: &Player,
+        target_id: Uuid,
+        used_warp_stone: bool,
+        item_waives_xp: bool,
+    ) -> Result<()> {
+        let player_uuid = Self::uuid_of(player);
+        let player_name = player.get_name();
+        let bypass = Self::travel_bypass_for(player, item_waives_xp).await;
+
+        let (radius, teleport_vehicle, warp_stone_cd_secs) = {
+            let svc = self
+                .service
+                .lock()
+                .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
+            (
+                svc.config().travel.monster_check_radius,
+                svc.config().travel.teleport_ridden_vehicle,
+                svc.config().travel.warp_stone_cooldown_seconds,
+            )
+        };
+
+        let monsters = Self::has_monsters_nearby(player, radius);
+        let origin_pos = player.get_position();
+        let origin_world = monument::world_key(&player.get_world());
+        let origin_coord = BlockCoord::new(
+            origin_world,
+            origin_pos.0.floor() as i32,
+            origin_pos.1.floor() as i32,
+            origin_pos.2.floor() as i32,
+        );
+        let now = Self::now_epoch();
+        let req = TravelRequest {
+            player_uuid,
+            player_name: player_name.clone(),
+            origin: origin_coord,
+            target_id,
+            player_xp_levels: player.get_experience_level().max(0) as u32,
+            monsters_nearby: monsters,
+            last_damaged_at: self.last_damaged_at(player_uuid),
+            now_epoch: now,
+            bypass,
+        };
+
+        let (cost, target_ws): (_, Waystone) = {
+            let svc = self
+                .service
+                .lock()
+                .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
+            let cost = svc.evaluate_travel(&req)?;
+            let ws = svc
+                .get_waystone(target_id)
+                .cloned()
+                .ok_or(Error::WaystoneNotFound)?;
+            (cost, ws)
+        };
+
+        let dest_world = monument::find_world(&self.server, &target_ws.pos.coord.world)
+            .ok_or_else(|| {
+                Error::TravelDenied(format!(
+                    "destination world '{}' is not currently loaded",
+                    target_ws.pos.coord.world
+                ))
+            })?;
+
+        let landing = monument::safe_landing_position(&dest_world, &target_ws);
+
+        monument::play_warp_fx(player, origin_pos);
+
+        let player_entity = player.as_entity();
+        let vehicle = if teleport_vehicle {
+            player_entity.get_vehicle()
+        } else {
+            None
+        };
+
+        if let Some(ref v) = vehicle
+            && let Some(v_world) = monument::find_world(&self.server, &target_ws.pos.coord.world)
+        {
+            v.eject_passengers().await;
+            v.teleport_with_rotation(landing, target_ws.pos.yaw, 0.0, v_world)
+                .await;
+        }
+
+        if cost.xp_levels > 0 {
+            player.add_experience_levels(-(cost.xp_levels as i32)).await;
+        }
+
+        player
+            .teleport_world(dest_world, landing, Some(target_ws.pos.yaw), Some(0.0))
+            .await;
+
+        if let Some(v) = vehicle {
+            player_entity.set_vehicle(Some(v)).await;
+        }
+
+        if used_warp_stone && !bypass.cooldown && warp_stone_cd_secs > 0 {
+            player.set_item_cooldown(
+                "minecraft:amethyst_shard",
+                (warp_stone_cd_secs * 20).min(i32::MAX as u64) as i32,
+            );
+        }
+
+        if let Ok(mut svc) = self.service.lock() {
+            let _ = svc.record_warp(
+                player_uuid,
+                &player_name,
+                target_ws.id,
+                now,
+                used_warp_stone,
+            );
+        }
+
+        monument::play_warp_fx(player, landing);
+
+        let cost_note = if cost.xp_levels > 0 {
+            format!(" &7(-{} XP lvl)", cost.xp_levels)
+        } else {
+            String::new()
+        };
+        Self::send_actionbar(
+            player,
+            &format!("&aWarped to &f&l{}{cost_note}", target_ws.name),
+        );
+        Ok(())
+    }
+
+    /// Processes due teleport warmups once per second from the repeating scheduler task.
+    pub async fn tick_warmups(&self) {
+        let now = Self::now_epoch();
+        let due: Vec<(Uuid, PendingWarmup)> = {
+            let Ok(mut map) = self.warmups.lock() else {
+                return;
+            };
+            let ready_ids: Vec<Uuid> = map
+                .iter()
+                .filter(|(_, w)| now >= w.execute_at)
+                .map(|(id, _)| *id)
+                .collect();
+            ready_ids
+                .into_iter()
+                .filter_map(|id| map.remove(&id).map(|w| (id, w)))
+                .collect()
+        };
+
+        for (player_uuid, warmup) in due {
+            let Some(player) = self
+                .server
+                .get_player_by_uuid(monument::to_wit_uuid(player_uuid))
+            else {
+                continue;
+            };
+            if let Err(err) = self
+                .execute_warp_now(
+                    &player,
+                    warmup.target_id,
+                    warmup.used_warp_stone,
+                    warmup.item_waives_xp,
+                )
+                .await
+            {
+                Self::send_player(&player, &format!("&6[SW]&r &cWarp cancelled: {err}"));
+            }
+        }
+    }
+
+    /// Rebuilds all physical monument blocks and TextDisplay nameplates from the database.
+    pub async fn rebuild_all_monuments(&self) -> (usize, usize) {
+        let (waystones, display_nameplates) = {
+            let Ok(svc) = self.service.lock() else {
+                return (0, 0);
+            };
+            (
+                svc.all_waystones().cloned().collect::<Vec<_>>(),
+                svc.config().general.display_nameplates,
+            )
+        };
+
+        let mut rebuilt = 0usize;
+        let mut skipped = 0usize;
+        for ws in waystones {
+            let Some(world) = monument::find_world(&self.server, &ws.pos.coord.world) else {
+                skipped += 1;
+                continue;
+            };
+            monument::build_monument_blocks(&world, &ws).await;
+            let new_np = monument::sync_nameplate(&world, &ws, display_nameplates).await;
+            if let Ok(mut svc) = self.service.lock() {
+                let _ = svc.set_nameplate_uuid(ws.id, new_np);
+            }
+            rebuilt += 1;
+        }
+        (rebuilt, skipped)
+    }
+}
+
+/// Hostile mob classification used by `block_when_monsters_nearby`.
+#[must_use]
+pub const fn is_hostile_entity(kind: EntityType) -> bool {
+    matches!(
+        kind,
+        EntityType::Zombie
+            | EntityType::ZombieVillager
+            | EntityType::Husk
+            | EntityType::Drowned
+            | EntityType::Skeleton
+            | EntityType::Stray
+            | EntityType::Bogged
+            | EntityType::WitherSkeleton
+            | EntityType::Creeper
+            | EntityType::Spider
+            | EntityType::CaveSpider
+            | EntityType::Enderman
+            | EntityType::Witch
+            | EntityType::Slime
+            | EntityType::MagmaCube
+            | EntityType::Blaze
+            | EntityType::Ghast
+            | EntityType::Phantom
+            | EntityType::Pillager
+            | EntityType::Vindicator
+            | EntityType::Evoker
+            | EntityType::Ravager
+            | EntityType::Vex
+            | EntityType::Guardian
+            | EntityType::ElderGuardian
+            | EntityType::Shulker
+            | EntityType::Hoglin
+            | EntityType::Zoglin
+            | EntityType::PiglinBrute
+            | EntityType::Warden
+            | EntityType::Breeze
+            | EntityType::Silverfish
+            | EntityType::Endermite
+            | EntityType::Wither
+            | EntityType::EnderDragon
+    )
+}

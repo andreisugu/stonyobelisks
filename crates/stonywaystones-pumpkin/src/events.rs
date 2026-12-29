@@ -1,0 +1,971 @@
+//! Pumpkin event handlers for placement, protection, explosions, travel items, GUIs, Forms, and Warp Plates.
+
+use std::sync::Arc;
+
+use pumpkin_plugin_api::Server;
+use pumpkin_plugin_api::common::{ClickType, GameMode, Hand, Position};
+use pumpkin_plugin_api::events::{
+    BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent,
+    EntityDamageEvent, EntityExplodeEvent, EventHandler, EventRef, InventoryClickEvent,
+    InventoryCloseEvent, PlayerChatEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
+    PlayerMoveEvent,
+};
+use pumpkin_plugin_api::events_wit::InteractAction;
+use stonywaystones_core::{BlockCoord, DimensionPos, PlaceCheck, TravelItemKind};
+use uuid::Uuid;
+
+use crate::items;
+use crate::monument;
+use crate::runtime::{ChatPromptAction, Runtime};
+use crate::ui;
+use crate::{PLACE_PERM, USE_PERM};
+
+/// Handles placing craftable Waystones and Warp Plates.
+pub struct OnBlockPlace {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockPlaceEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        if ev.cancelled {
+            return;
+        }
+        let inv = ev.player.get_inventory();
+
+        let identified = match inv.get_main_hand() {
+            Some(ref stack) => items::identify_item(stack).await,
+            None => None,
+        }
+        .or(match inv.get_off_hand() {
+            Some(ref stack) => items::identify_item(stack).await,
+            None => None,
+        });
+
+        let Some(identified) = identified else {
+            return;
+        };
+
+        let world = ev.player.get_world();
+        let coord = BlockCoord::new(
+            monument::world_key(&world),
+            ev.block_pos.x,
+            ev.block_pos.y,
+            ev.block_pos.z,
+        );
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let player_name = ev.player.get_name();
+
+        match identified.kind {
+            TravelItemKind::Waystone(variant) => {
+                if !ev.player.has_permission(PLACE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to place Waystones.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                if !monument::top_space_is_clear(&world, &coord) {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cNeed 1 empty block directly above to build a Waystone.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+
+                let is_manager = Runtime::is_manager(&ev.player).await;
+                let bypass_limit = Runtime::bypasses_limit(&ev.player).await;
+                let (allow_anvil, pedestal_icon, display_nameplates) = {
+                    let Ok(svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    (
+                        svc.config().general.allow_anvil_rename,
+                        svc.config().general.pedestal_block_icon,
+                        svc.config().general.display_nameplates,
+                    )
+                };
+
+                let icon_item = if pedestal_icon {
+                    monument::detect_pedestal_icon(&world, &coord)
+                } else {
+                    None
+                };
+
+                let req = PlaceCheck {
+                    name: if allow_anvil {
+                        identified.custom_name
+                    } else {
+                        None
+                    },
+                    variant,
+                    pos: DimensionPos {
+                        coord: coord.clone(),
+                        yaw: ev.player.get_yaw(),
+                    },
+                    icon_item,
+                    owner_uuid: Some(player_uuid),
+                    owner_name: player_name,
+                    is_manager,
+                    bypass_limit,
+                    now_epoch: Runtime::now_epoch(),
+                };
+
+                let placed = {
+                    let Ok(mut svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    svc.place_waystone(req)
+                };
+
+                match placed {
+                    Ok(ws) => {
+                        monument::build_monument_blocks(&world, &ws).await;
+                        let np = monument::sync_nameplate(&world, &ws, display_nameplates).await;
+                        if let Ok(mut svc) = self.runtime.service.lock() {
+                            let _ = svc.set_nameplate_uuid(ws.id, np);
+                        }
+                        monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!(
+                                "&6[SW]&r &aPlaced Waystone &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
+                                ws.name,
+                                ws.visibility.label()
+                            ),
+                        );
+                    }
+                    Err(err) => {
+                        Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                        ev.cancelled = true;
+                        let _ = event.set(ev);
+                    }
+                }
+            }
+            TravelItemKind::WarpPlate => {
+                if !ev.player.has_permission(PLACE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to place Warp Plates.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                let placed = {
+                    let Ok(mut svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    svc.place_warp_plate(
+                        DimensionPos {
+                            coord: coord.clone(),
+                            yaw: ev.player.get_yaw(),
+                        },
+                        Some(player_uuid),
+                        player_name,
+                        identified.custom_name,
+                        Runtime::now_epoch(),
+                    )
+                };
+                match placed {
+                    Ok(plate) => {
+                        monument::play_activate_fx(&ev.player, &plate.pos.coord);
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!(
+                                "&6[SW]&r &aPlaced Warp Plate &f{}&a. Sneak + right-click it to link a destination Waystone.",
+                                plate.name
+                            ),
+                        );
+                    }
+                    Err(err) => {
+                        Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                        ev.cancelled = true;
+                        let _ = event.set(ev);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Handles breaking Waystones and Warp Plates with ownership/protection checks and clean drops.
+pub struct OnBlockBreak {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<BlockBreakEvent> for OnBlockBreak {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockBreakEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        if ev.cancelled {
+            return;
+        }
+        let coord = BlockCoord::new(
+            monument::world_key(&ev.target_world),
+            ev.block_pos.x,
+            ev.block_pos.y,
+            ev.block_pos.z,
+        );
+
+        let (found_ws, found_plate) = {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return;
+            };
+            (
+                svc.waystone_at(&coord).cloned(),
+                svc.warp_plate_at(&coord).cloned(),
+            )
+        };
+
+        if let Some(ws) = found_ws {
+            let (actor_uuid, is_manager, is_creative) = match ev.player {
+                Some(ref p) => (
+                    Some(Runtime::uuid_of(p)),
+                    Runtime::is_manager(p).await,
+                    p.get_gamemode() == GameMode::Creative,
+                ),
+                None => (None, false, false),
+            };
+
+            let remove_res = {
+                let Ok(mut svc) = self.runtime.service.lock() else {
+                    return;
+                };
+                svc.remove_waystone(ws.id, actor_uuid, is_manager)
+            };
+
+            match remove_res {
+                Ok(removed) => {
+                    monument::remove_nameplate(&ev.target_world, &removed);
+                    monument::clear_monument_blocks(&ev.target_world, &removed).await;
+
+                    if !is_creative {
+                        let drop =
+                            items::build_named_waystone_drop(removed.variant, &removed.name).await;
+                        let drop_pos: Position = (
+                            f64::from(removed.pos.coord.x) + 0.5,
+                            f64::from(removed.pos.coord.y) + 0.5,
+                            f64::from(removed.pos.coord.z) + 0.5,
+                        );
+                        let _ = ev
+                            .target_world
+                            .spawn_item_with_uuid(
+                                drop_pos,
+                                drop,
+                                monument::to_wit_uuid(Uuid::new_v4()),
+                                0.0,
+                                0.0,
+                            )
+                            .await;
+                    }
+                    if let Some(ref p) = ev.player {
+                        Runtime::send_player(
+                            p,
+                            &format!("&6[SW]&r &eRemoved Waystone &f{}&e.", removed.name),
+                        );
+                    }
+                    ev.should_drop = false;
+                    let _ = event.set(ev);
+                }
+                Err(err) => {
+                    if let Some(ref p) = ev.player {
+                        Runtime::send_player(p, &format!("&6[SW]&r &c{err}"));
+                    }
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                }
+            }
+            return;
+        }
+
+        if let Some(plate) = found_plate {
+            let (actor_uuid, is_manager, is_creative) = match ev.player {
+                Some(ref p) => (
+                    Some(Runtime::uuid_of(p)),
+                    Runtime::is_manager(p).await,
+                    p.get_gamemode() == GameMode::Creative,
+                ),
+                None => (None, false, false),
+            };
+            let remove_res = {
+                let Ok(mut svc) = self.runtime.service.lock() else {
+                    return;
+                };
+                svc.remove_warp_plate(plate.id, actor_uuid, is_manager)
+            };
+            match remove_res {
+                Ok(removed) => {
+                    monument::clear_warp_plate_block(&ev.target_world, &removed).await;
+                    if !is_creative {
+                        let drop = items::build_item(TravelItemKind::WarpPlate, 1).await;
+                        let drop_pos: Position = (
+                            f64::from(removed.pos.coord.x) + 0.5,
+                            f64::from(removed.pos.coord.y) + 0.3,
+                            f64::from(removed.pos.coord.z) + 0.5,
+                        );
+                        let _ = ev
+                            .target_world
+                            .spawn_item_with_uuid(
+                                drop_pos,
+                                drop,
+                                monument::to_wit_uuid(Uuid::new_v4()),
+                                0.0,
+                                0.0,
+                            )
+                            .await;
+                    }
+                    if let Some(ref p) = ev.player {
+                        Runtime::send_player(
+                            p,
+                            &format!("&6[SW]&r &eRemoved Warp Plate &f{}&e.", removed.name),
+                        );
+                    }
+                    ev.should_drop = false;
+                    let _ = event.set(ev);
+                }
+                Err(err) => {
+                    if let Some(ref p) = ev.player {
+                        Runtime::send_player(p, &format!("&6[SW]&r &c{err}"));
+                    }
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                }
+            }
+        }
+    }
+}
+
+/// Cleans up unprotected waystones destroyed by non-player world mechanics.
+pub struct OnBlockDestroy {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<BlockDestroyEvent> for OnBlockDestroy {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockDestroyEvent>) {
+        let Ok(ev) = event.get() else { return };
+        let coord = BlockCoord::new(
+            monument::world_key(&ev.target_world),
+            ev.block_pos.x,
+            ev.block_pos.y,
+            ev.block_pos.z,
+        );
+        let unprotected = {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return;
+            };
+            svc.waystone_at(&coord).filter(|w| !w.protected).cloned()
+        };
+        if let Some(ws) = unprotected {
+            if let Ok(mut svc) = self.runtime.service.lock() {
+                let _ = svc.remove_waystone(ws.id, None, true);
+            }
+            monument::remove_nameplate(&ev.target_world, &ws);
+            monument::clear_monument_blocks(&ev.target_world, &ws).await;
+        }
+    }
+}
+
+/// Protects waystones and warp plates with `protected = true` from explosions (Creepers, TNT, Withers).
+pub struct OnEntityExplode {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
+    async fn handle(&self, _server: Server, event: EventRef<'_, EntityExplodeEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        if ev.cancelled || ev.affected_blocks.is_empty() {
+            return;
+        }
+        let world_key = monument::world_key(&ev.target_world);
+        let before = ev.affected_blocks.len();
+        {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return;
+            };
+            ev.affected_blocks.retain(|pos| {
+                let coord = BlockCoord::new(world_key.clone(), pos.x, pos.y, pos.z);
+                !svc.is_explosion_protected(&coord)
+            });
+        }
+        if ev.affected_blocks.len() != before {
+            let _ = event.set(ev);
+        }
+    }
+}
+
+/// Handles right-clicking Waystones, Warp Plates, Warp Stones, and Scrolls.
+pub struct OnPlayerInteract {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerInteractEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        if ev.cancelled || ev.hand != Hand::Right {
+            return;
+        }
+        if !matches!(
+            ev.action,
+            InteractAction::RightClickBlock | InteractAction::RightClickAir
+        ) {
+            return;
+        }
+
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let player_name = ev.player.get_name();
+        let held_item = ev.player.get_inventory().get_main_hand();
+        let held_id = match held_item {
+            Some(ref stack) => items::identify_item(stack).await,
+            None => None,
+        };
+
+        // 1. Right-click on a physical Waystone or Warp Plate
+        if ev.action == InteractAction::RightClickBlock
+            && let Some(pos) = ev.clicked_pos
+        {
+            let world_key = monument::world_key(&ev.player.get_world());
+            let coord = BlockCoord::new(world_key, pos.x, pos.y, pos.z);
+
+            let (ws, plate) = {
+                let Ok(svc) = self.runtime.service.lock() else {
+                    return;
+                };
+                (
+                    svc.waystone_at(&coord).cloned(),
+                    svc.warp_plate_at(&coord).cloned(),
+                )
+            };
+
+            if let Some(ws) = ws {
+                if !ev.player.has_permission(USE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to use Waystones.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+
+                if ev.player.is_sneaking()
+                    && let Some(ref info) = held_id
+                    && info.kind == TravelItemKind::BoundScroll
+                    && let Some(stack) = held_item
+                {
+                    items::bind_scroll_item(&stack, ws.id, &ws.name).await;
+                    ev.player.get_inventory().set_main_hand(Some(stack)).await;
+                    monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                    Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &aBound scroll to Waystone &f{}&a.", ws.name),
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+
+                let newly = {
+                    let Ok(mut svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    svc.discover(player_uuid, &player_name, ws.id)
+                        .unwrap_or(false)
+                };
+                if newly {
+                    monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                    Runtime::send_player(
+                        &ev.player,
+                        &format!("&6[SW]&r &aDiscovered Waystone &f&l{}&a!", ws.name),
+                    );
+                }
+
+                ui::open_waystone_menu(
+                    &self.runtime,
+                    &ev.player,
+                    Some(ws.id),
+                    None,
+                    false,
+                    false,
+                    1,
+                )
+                .await;
+                ev.cancelled = true;
+                let _ = event.set(ev);
+                return;
+            }
+
+            if let Some(plate) = plate
+                && ev.player.is_sneaking()
+            {
+                let is_manager = Runtime::is_manager(&ev.player).await;
+                if !is_manager && plate.owner_uuid != Some(player_uuid) {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cOnly the Warp Plate owner or a manager can link it.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                ui::open_waystone_menu(
+                    &self.runtime,
+                    &ev.player,
+                    None,
+                    Some(plate.id),
+                    false,
+                    false,
+                    1,
+                )
+                .await;
+                ev.cancelled = true;
+                let _ = event.set(ev);
+                return;
+            }
+        }
+
+        // 2. Travel items used in hand
+        let Some(held_info) = held_id else { return };
+        match held_info.kind {
+            TravelItemKind::WarpStone => {
+                if !ev.player.has_permission(USE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to use Warp Stones.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                let bypass = Runtime::travel_bypass_for(&ev.player, false).await;
+                if !bypass.cooldown {
+                    let rem = self
+                        .runtime
+                        .service
+                        .lock()
+                        .map(|s| s.warp_stone_remaining_cooldown(player_uuid, Runtime::now_epoch()))
+                        .unwrap_or(0);
+                    if rem > 0 {
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!(
+                                "&6[SW]&r &cYour Warp Stone is recharging ({rem}s remaining)."
+                            ),
+                        );
+                        ev.cancelled = true;
+                        let _ = event.set(ev);
+                        return;
+                    }
+                }
+                ui::open_waystone_menu(&self.runtime, &ev.player, None, None, true, false, 1).await;
+                ev.cancelled = true;
+                let _ = event.set(ev);
+            }
+            TravelItemKind::WarpScroll => {
+                if !ev.player.has_permission(USE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to use Warp Scrolls.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                ui::open_waystone_menu(&self.runtime, &ev.player, None, None, false, true, 1).await;
+                ev.cancelled = true;
+                let _ = event.set(ev);
+            }
+            TravelItemKind::ReturnScroll => {
+                if !ev.player.has_permission(USE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to use Return Scrolls.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                let last_ws = self
+                    .runtime
+                    .service
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.player_profile(player_uuid).and_then(|p| p.last_waystone));
+                let Some(target_id) = last_ws else {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou have no recent Waystone to return to yet.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                };
+                match self
+                    .runtime
+                    .start_warp(&ev.player, target_id, false, true)
+                    .await
+                {
+                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "return_scroll").await,
+                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                }
+                ev.cancelled = true;
+                let _ = event.set(ev);
+            }
+            TravelItemKind::BoundScroll => {
+                if !ev.player.has_permission(USE_PERM.to_owned()).await
+                    && !Runtime::is_manager(&ev.player).await
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &cYou do not have permission to use Bound Scrolls.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                }
+                let Some(target_id) = held_info.bound_id else {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &eThis Bound Scroll is unbound — sneak + right-click a Waystone to bind it.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                    return;
+                };
+                match self
+                    .runtime
+                    .start_warp(&ev.player, target_id, false, true)
+                    .await
+                {
+                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "bound_scroll").await,
+                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                }
+                ev.cancelled = true;
+                let _ = event.set(ev);
+            }
+            TravelItemKind::Waystone(_) | TravelItemKind::WarpPlate => {}
+        }
+    }
+}
+
+/// Routes Chest GUI clicks and blocks all item movement while our GUI is active.
+pub struct OnInventoryClick {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<InventoryClickEvent> for OnInventoryClick {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryClickEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        let is_right = matches!(ev.click_type, ClickType::Right | ClickType::ShiftRight);
+        if ui::handle_gui_click(&self.runtime, &ev.player, ev.raw_slot, is_right).await {
+            ev.cancelled = true;
+            let _ = event.set(ev);
+        }
+    }
+}
+
+/// Cleans up Chest GUI session state when the player closes the screen.
+pub struct OnInventoryClose {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
+        let Ok(ev) = event.get() else { return };
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        if let Ok(mut guis) = self.runtime.guis.lock() {
+            guis.remove(&player_uuid);
+        }
+    }
+}
+
+/// Handles Bedrock Form submissions.
+pub struct OnBedrockFormResponse {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<BedrockFormResponseEvent> for OnBedrockFormResponse {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BedrockFormResponseEvent>) {
+        let Ok(ev) = event.get() else { return };
+        ui::handle_bedrock_form_response(&self.runtime, &ev.player, ev.form_id, ev.response_data)
+            .await;
+    }
+}
+
+/// Intercepts private chat-input replies for Java GUI Rename / Share prompts.
+pub struct OnPlayerChat {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerChatEvent> for OnPlayerChat {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let now = Runtime::now_epoch();
+
+        let prompt = {
+            let Ok(mut map) = self.runtime.chat_prompts.lock() else {
+                return;
+            };
+            match map.remove(&player_uuid) {
+                Some(p) if now <= p.expires_at => Some(p),
+                _ => None,
+            }
+        };
+        let Some(prompt) = prompt else { return };
+
+        let reply = ev.message.trim().to_owned();
+        if reply.eq_ignore_ascii_case("cancel") {
+            Runtime::send_player(&ev.player, "&6[SW]&r &7Cancelled.");
+            ev.cancelled = true;
+            let _ = event.set(ev);
+            return;
+        }
+
+        let is_manager = Runtime::is_manager(&ev.player).await;
+        match prompt.action {
+            ChatPromptAction::Rename => {
+                let res = {
+                    let Ok(mut svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    svc.rename_waystone(prompt.waystone_id, Some(player_uuid), is_manager, &reply)
+                };
+                match res {
+                    Ok(ws) => {
+                        ui::refresh_waystone_nameplate(&self.runtime, &ws).await;
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
+                        );
+                    }
+                    Err(err) => Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}")),
+                }
+            }
+            ChatPromptAction::Share => {
+                let mut added = Vec::new();
+                let mut removed = Vec::new();
+                let mut last_err = None;
+                {
+                    let Ok(mut svc) = self.runtime.service.lock() else {
+                        return;
+                    };
+                    for token in reply.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        if let Some(target) = token.strip_prefix('-') {
+                            match svc.share_remove(
+                                prompt.waystone_id,
+                                Some(player_uuid),
+                                is_manager,
+                                target.trim(),
+                            ) {
+                                Ok(true) => removed.push(target.trim().to_owned()),
+                                Ok(false) => {}
+                                Err(err) => last_err = Some(err),
+                            }
+                        } else {
+                            match svc.share_add(
+                                prompt.waystone_id,
+                                Some(player_uuid),
+                                is_manager,
+                                token,
+                            ) {
+                                Ok(true) => added.push(token.to_owned()),
+                                Ok(false) => {}
+                                Err(err) => last_err = Some(err),
+                            }
+                        }
+                    }
+                }
+                if let Some(err) = last_err {
+                    Runtime::send_player(&ev.player, &format!("&6[SW]&r &c{err}"));
+                } else if added.is_empty() && removed.is_empty() {
+                    Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
+                } else {
+                    if !added.is_empty() {
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &aShared with: &f{}", added.join(", ")),
+                        );
+                    }
+                    if !removed.is_empty() {
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &eUnshared: &f{}", removed.join(", ")),
+                        );
+                    }
+                }
+            }
+        }
+        ev.cancelled = true;
+        let _ = event.set(ev);
+    }
+}
+
+/// Tracks combat tags and cancels active warmups if a player takes damage.
+pub struct OnEntityDamage {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<EntityDamageEvent> for OnEntityDamage {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageEvent>) {
+        let Ok(ev) = event.get() else { return };
+        if ev.cancelled {
+            return;
+        }
+        for player in server.get_all_players() {
+            if player.as_entity().get_id() as i32 == ev.entity_id {
+                let uuid = Runtime::uuid_of(&player);
+                self.runtime.mark_combat(uuid);
+                let cancelled_warmup = self
+                    .runtime
+                    .warmups
+                    .lock()
+                    .ok()
+                    .and_then(|mut w| w.remove(&uuid))
+                    .is_some();
+                if cancelled_warmup {
+                    Runtime::send_player(&player, "&6[SW]&r &cWarp cancelled — you took damage!");
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Cancels stand-still warmups on movement and triggers linked Warp Plates when stepped on.
+pub struct OnPlayerMove {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerMoveEvent>) {
+        let Ok(ev) = event.get() else { return };
+        if ev.cancelled {
+            return;
+        }
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let to = ev.to_position;
+
+        let moved_warmup = {
+            let Ok(mut warmups) = self.runtime.warmups.lock() else {
+                return;
+            };
+            if let Some(w) = warmups.get(&player_uuid) {
+                let dx = to.0 - w.origin_pos.0;
+                let dy = to.1 - w.origin_pos.1;
+                let dz = to.2 - w.origin_pos.2;
+                if dx * dx + dy * dy + dz * dz > 1.5 {
+                    warmups.remove(&player_uuid).is_some()
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if moved_warmup {
+            Runtime::send_player(&ev.player, "&6[SW]&r &cWarp cancelled — you moved!");
+        }
+
+        let world_key = monument::world_key(&ev.player.get_world());
+        let feet_coord = BlockCoord::new(
+            world_key,
+            to.0.floor() as i32,
+            to.1.floor() as i32,
+            to.2.floor() as i32,
+        );
+
+        let (plate_target, plate_cd_secs) = {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return;
+            };
+            let target = svc
+                .warp_plate_at(&feet_coord)
+                .and_then(|p| p.target_waystone);
+            (target, svc.config().travel.warp_plate_cooldown_seconds)
+        };
+
+        let Some(target_id) = plate_target else {
+            return;
+        };
+
+        let now = Runtime::now_epoch();
+        {
+            let Ok(mut cds) = self.runtime.plate_cooldowns.lock() else {
+                return;
+            };
+            if let Some(&last) = cds.get(&player_uuid)
+                && (now.saturating_sub(last) as u64) < plate_cd_secs
+            {
+                return;
+            }
+            cds.insert(player_uuid, now);
+        }
+
+        if let Err(err) = self
+            .runtime
+            .execute_warp_now(&ev.player, target_id, false, false)
+            .await
+        {
+            Runtime::send_actionbar(&ev.player, &format!("&c{err}"));
+        }
+    }
+}
+
+/// Keeps player username records fresh on join.
+pub struct OnPlayerJoin {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerJoinEvent> for OnPlayerJoin {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+        let Ok(ev) = event.get() else { return };
+        let uuid = Runtime::uuid_of(&ev.player);
+        let name = ev.player.get_name();
+        if let Ok(mut svc) = self.runtime.service.lock() {
+            let _ = svc.touch_player(uuid, &name);
+        }
+    }
+}
+
+/// Cleans up transient session data when a player leaves.
+pub struct OnPlayerLeave {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerLeaveEvent> for OnPlayerLeave {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+        let Ok(ev) = event.get() else { return };
+        self.runtime
+            .clear_player_sessions(Runtime::uuid_of(&ev.player));
+    }
+}

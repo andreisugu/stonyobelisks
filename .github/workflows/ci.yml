@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+  WASM_TARGET: wasm32-wasip3
+
+jobs:
+  version:
+    name: Version from git
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Derive version from git
+        run: ./scripts/git-version.sh
+      - name: Verify tag matches derived version
+        if: github.ref_type == 'tag'
+        run: ./scripts/git-version.sh --tag "$GITHUB_REF_NAME"
+
+  lint-and-test:
+    name: Format, clippy, unit tests & WASM build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }} and ${{ env.WASM_TARGET }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          rustup target add "$WASM_TARGET" --toolchain "$RUST_TOOLCHAIN"
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: Build wasm32-wasip3 release component
+        run: cargo build --release --target "$WASM_TARGET" -p stonywaystones-pumpkin --locked
+
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck
+      - name: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh

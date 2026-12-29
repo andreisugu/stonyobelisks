@@ -1,0 +1,1099 @@
+//! The `/waystones` (`/ws`, `/stonywaystones`) Brigadier command tree.
+
+use std::sync::Arc;
+
+use pumpkin_plugin_api::command::{
+    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion,
+    CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
+};
+use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
+use pumpkin_plugin_api::{Server, TextComponent};
+use stonywaystones_core::{
+    BlockCoord, Config, DimensionPos, PlaceCheck, TravelItemKind, Visibility, WaystoneService,
+    WaystoneVariant, service::ReorderAction,
+};
+
+use crate::items;
+use crate::monument;
+use crate::runtime::Runtime;
+use crate::ui;
+use crate::{ADMIN_PERM, COMMAND_NAMES, USE_PERM};
+
+/// Builds the `/waystones` (`/ws`, `/stonywaystones`) command tree.
+pub fn build(runtime: Arc<Runtime>) -> Command {
+    let names: Vec<String> = COMMAND_NAMES.iter().map(|s| (*s).to_owned()).collect();
+    let root = Command::new(&names, "Manage and travel between craftable StonyWaystones");
+
+    let arg_tokens = CommandNode::argument("args", &ArgumentType::String(StringType::Greedy))
+        .suggest(WsSuggest {
+            runtime: runtime.clone(),
+        })
+        .execute(WsExec {
+            runtime: runtime.clone(),
+        });
+
+    root.execute(WsExec { runtime }).then(arg_tokens)
+}
+
+struct WsExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for WsExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let raw = match args.get_value("args") {
+            Arg::Simple(s) | Arg::Msg(s) => s,
+            _ => String::new(),
+        };
+        let tokens = tokenize(&raw);
+        dispatch(&self.runtime, &server, &sender, &tokens).await;
+        Ok(1)
+    }
+}
+
+struct WsSuggest {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandSuggestionHandler for WsSuggest {
+    async fn suggest(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        req: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let raw = req.input;
+        let parts: Vec<&str> = raw.split_whitespace().collect();
+        let trailing_space = raw.ends_with(' ');
+        let sub_parts: &[&str] = if parts.is_empty() { &[] } else { &parts[1..] };
+        let (idx, prefix) = if trailing_space {
+            (sub_parts.len(), "")
+        } else if let Some(last) = sub_parts.last() {
+            (sub_parts.len() - 1, *last)
+        } else {
+            (0, "")
+        };
+
+        let candidates: Vec<String> = match idx {
+            0 => vec![
+                "help",
+                "info",
+                "menu",
+                "list",
+                "warp",
+                "give",
+                "place",
+                "rename",
+                "share",
+                "visibility",
+                "protect",
+                "hide",
+                "unhide",
+                "forget",
+                "pin",
+                "reorder",
+                "remove",
+                "rebuild",
+                "reload",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            1 => match sub_parts.first().copied().unwrap_or("") {
+                "give" => server
+                    .get_all_players()
+                    .into_iter()
+                    .map(|p| p.get_name())
+                    .collect(),
+                "warp" | "share" | "visibility" | "protect" | "hide" | "unhide" | "forget"
+                | "pin" | "reorder" | "remove" => {
+                    visible_names_for_sender(&self.runtime, &sender).await
+                }
+                _ => Vec::new(),
+            },
+            2 => match sub_parts.first().copied().unwrap_or("") {
+                "give" => vec![
+                    "waystone",
+                    "warp_stone",
+                    "warp_scroll",
+                    "return_scroll",
+                    "bound_scroll",
+                    "warp_plate",
+                ]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+                "place" => WaystoneVariant::ALL
+                    .iter()
+                    .map(|v| v.key().to_owned())
+                    .collect(),
+                "visibility" => vec!["discoverable", "public", "private"]
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                "protect" => vec!["on", "off"]
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                "share" => vec!["add", "remove", "list"]
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                "reorder" => vec!["up", "down", "top"]
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                _ => Vec::new(),
+            },
+            3 => match sub_parts.first().copied().unwrap_or("") {
+                "give" if sub_parts.get(2).copied() == Some("waystone") => WaystoneVariant::ALL
+                    .iter()
+                    .map(|v| v.key().to_owned())
+                    .collect(),
+                "share" => server
+                    .get_all_players()
+                    .into_iter()
+                    .map(|p| p.get_name())
+                    .collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+
+        let lower_prefix = prefix.to_ascii_lowercase();
+        let start = (raw.len() - prefix.len()) as u32;
+        let length = prefix.len() as u32;
+        let values: Vec<CommandSuggestion> = candidates
+            .into_iter()
+            .filter(|c| c.to_ascii_lowercase().starts_with(&lower_prefix))
+            .map(|value| CommandSuggestion {
+                value,
+                tooltip: None,
+            })
+            .collect();
+
+        CommandSuggestions {
+            start,
+            length,
+            values,
+        }
+    }
+}
+
+async fn visible_names_for_sender(runtime: &Arc<Runtime>, sender: &CommandSender) -> Vec<String> {
+    if let Some(player) = sender.as_player() {
+        let is_manager = Runtime::is_manager(&player).await;
+        let uuid = Runtime::uuid_of(&player);
+        let name = player.get_name();
+        runtime
+            .service
+            .lock()
+            .map(|s| {
+                s.visible_waystones_for(uuid, &name, is_manager, None, true)
+                    .into_iter()
+                    .map(|w| w.name)
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        runtime
+            .service
+            .lock()
+            .map(|s| s.all_waystones().map(|w| w.name.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+fn send(sender: &CommandSender, msg: &str) {
+    if sender.is_player() {
+        sender.send_message(TextComponent::from_legacy_string_with_code(msg, '&'));
+    } else {
+        sender.send_message(TextComponent::text(&strip_legacy_codes(msg)));
+    }
+}
+
+fn strip_legacy_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if (c == '&' || c == '§') && chars.peek().is_some() {
+            let _ = chars.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Splits command input supporting double-quoted multi-word waystone names (e.g. `"Spawn Hub"`).
+fn tokenize(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in input.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+async fn sender_is_manager(sender: &CommandSender) -> bool {
+    match sender.as_player() {
+        Some(p) => Runtime::is_manager(&p).await,
+        None => true,
+    }
+}
+
+async fn sender_is_admin(sender: &CommandSender) -> bool {
+    match sender.as_player() {
+        Some(p) => p.has_permission(ADMIN_PERM.to_owned()).await,
+        None => true,
+    }
+}
+
+async fn dispatch(
+    runtime: &Arc<Runtime>,
+    server: &Server,
+    sender: &CommandSender,
+    args: &[String],
+) {
+    let sub = args.first().map(|s| s.to_ascii_lowercase());
+    match sub.as_deref() {
+        None | Some("help" | "?") => {
+            let page = args
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            send_help(sender, page);
+        }
+        Some("info" | "status") => cmd_info(runtime, sender),
+        Some("menu" | "gui") => {
+            let Some(player) = sender.as_player() else {
+                send(
+                    sender,
+                    "&6[SW]&r &cOnly players can open the Waystones GUI.",
+                );
+                return;
+            };
+            if !player.has_permission(USE_PERM.to_owned()).await
+                && !Runtime::is_manager(&player).await
+            {
+                send(
+                    sender,
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
+                );
+                return;
+            }
+            ui::open_waystone_menu(runtime, &player, None, None, false, false, 1).await;
+        }
+        Some("list") => {
+            let page = args
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            cmd_list(runtime, sender, page).await;
+        }
+        Some("warp" | "tp") => {
+            let Some(player) = sender.as_player() else {
+                send(sender, "&6[SW]&r &cOnly players can warp.");
+                return;
+            };
+            if !player.has_permission(USE_PERM.to_owned()).await
+                && !Runtime::is_manager(&player).await
+            {
+                send(
+                    sender,
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
+                );
+                return;
+            }
+            let target_name = args[1..].join(" ");
+            if target_name.trim().is_empty() {
+                send(sender, "&6[SW]&r &cUsage: &b/ws warp <waystone>");
+                return;
+            }
+            let target_id = runtime
+                .service
+                .lock()
+                .ok()
+                .and_then(|s| s.waystone_by_name(&target_name).map(|w| w.id));
+            let Some(id) = target_id else {
+                send(sender, "&6[SW]&r &cWaystone not found.");
+                return;
+            };
+            if let Err(err) = runtime.start_warp(&player, id, false, false).await {
+                send(sender, &format!("&6[SW]&r &c{err}"));
+            }
+        }
+        Some("give") => cmd_give(server, sender, &args[1..]).await,
+        Some("place") => cmd_place(runtime, sender, &args[1..]).await,
+        Some("rename") => cmd_rename(runtime, sender, &args[1..]).await,
+        Some("visibility" | "vis") => cmd_visibility(runtime, sender, &args[1..]).await,
+        Some("protect") => cmd_protect(runtime, sender, &args[1..]).await,
+        Some("share") => cmd_share(runtime, sender, &args[1..]).await,
+        Some("hide") => cmd_hide(runtime, sender, &args[1..], true).await,
+        Some("unhide") => cmd_hide(runtime, sender, &args[1..], false).await,
+        Some("forget") => cmd_forget(runtime, sender, &args[1..]).await,
+        Some("pin") => cmd_pin(runtime, sender, &args[1..]).await,
+        Some("reorder") => cmd_reorder(runtime, sender, &args[1..]).await,
+        Some("remove" | "delete") => cmd_remove(runtime, sender, &args[1..]).await,
+        Some("rebuild") => {
+            if !sender_is_admin(sender).await {
+                send(
+                    sender,
+                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:admin).",
+                );
+                return;
+            }
+            let (rebuilt, skipped) = runtime.rebuild_all_monuments().await;
+            send(
+                sender,
+                &format!(
+                    "&6[SW]&r &aRebuilt &f{rebuilt}&a Waystone monument(s) &7({skipped} skipped in unloaded worlds)&a."
+                ),
+            );
+        }
+        Some("reload") => cmd_reload(runtime, sender).await,
+        Some(other) => {
+            send(
+                sender,
+                &format!("&6[SW]&r &cUnknown subcommand '{other}'. &7Try: &b/ws help"),
+            );
+        }
+    }
+}
+
+fn send_help(sender: &CommandSender, page: usize) {
+    let page = page.clamp(1, 2);
+    send(
+        sender,
+        &format!("&6[SW]&r &eStonyWaystones Help (Page {page}/2)"),
+    );
+    send(sender, "&8----------------------------------------");
+    if page == 1 {
+        send(
+            sender,
+            "&b/ws menu &8- &7Open the Waystones GUI / Bedrock Form",
+        );
+        send(
+            sender,
+            "&b/ws list [page] &8- &7List your visible Waystones",
+        );
+        send(
+            sender,
+            "&b/ws warp <name> &8- &7Teleport to a discovered/public Waystone",
+        );
+        send(
+            sender,
+            "&b/ws pin <name> &8- &7Pin or unpin a Waystone to the top",
+        );
+        send(
+            sender,
+            "&b/ws hide|unhide <name> &8- &7Hide or show a Waystone in your GUI",
+        );
+        send(
+            sender,
+            "&b/ws forget <name> &8- &7Forget a discovered Waystone",
+        );
+        send(
+            sender,
+            "&b/ws reorder <name> <up|down|top> &8- &7Customize your list order",
+        );
+        send(sender, "&7Next: &b/ws help 2 &7(Owner & Admin commands)");
+    } else {
+        send(
+            sender,
+            "&b/ws info &8- &7Show plugin version, storage counts, and settings",
+        );
+        send(
+            sender,
+            "&b/ws give <player> <item> [variant] [amount] &8- &7Give travel items",
+        );
+        send(
+            sender,
+            "&b/ws place <name> [variant] &8- &7Place a Waystone at your feet",
+        );
+        send(
+            sender,
+            "&b/ws rename <waystone> <new-name> &8- &7Rename a Waystone",
+        );
+        send(
+            sender,
+            "&b/ws visibility <name> <discoverable|public|private> &8- &7Set visibility",
+        );
+        send(
+            sender,
+            "&b/ws protect <name> <on|off> &8- &7Toggle break & explosion protection",
+        );
+        send(
+            sender,
+            "&b/ws share <name> <add|remove|list> [player] &8- &7Manage private shares",
+        );
+        send(
+            sender,
+            "&b/ws remove <name> &8- &7Dismantle a Waystone cleanly",
+        );
+        send(
+            sender,
+            "&b/ws rebuild &8| &b/ws reload &8- &7Rebuild monuments or reload config.toml",
+        );
+    }
+}
+
+fn cmd_info(runtime: &Arc<Runtime>, sender: &CommandSender) {
+    let Ok(svc) = runtime.service.lock() else {
+        return;
+    };
+    let cfg = svc.config();
+    send(sender, "&6[SW]&r &eStonyWaystones Info");
+    send(sender, "&8----------------------------------------");
+    send(
+        sender,
+        &format!(
+            "&7Version: &f{} &8| &7Platform: &fPumpkinMC",
+            stonywaystones_core::VERSION
+        ),
+    );
+    send(
+        sender,
+        &format!(
+            "&7Waystones: &f{} &8| &7Warp Plates: &f{} &8| &7Players: &f{} &8| &7Rev: &f#{}",
+            svc.waystone_count(),
+            svc.warp_plate_count(),
+            svc.player_count(),
+            svc.revision()
+        ),
+    );
+    send(
+        sender,
+        &format!(
+            "&7Defaults: &fvisibility={}, protected={}, nameplates={}",
+            cfg.general.default_visibility,
+            cfg.general.default_protected,
+            cfg.general.display_nameplates
+        ),
+    );
+    send(
+        sender,
+        &format!(
+            "&7Limits: &fmax/player={}, min-dist={}b &8| &7Travel: &fcooldown={}s, cross-dim={}xp",
+            cfg.limits.max_per_player,
+            cfg.limits.min_distance_blocks,
+            cfg.travel.cooldown_seconds,
+            cfg.travel.xp_cost_levels_cross_dimension
+        ),
+    );
+}
+
+async fn cmd_list(runtime: &Arc<Runtime>, sender: &CommandSender, page: usize) {
+    let (slice, show_coords) = if let Some(player) = sender.as_player() {
+        let is_manager = Runtime::is_manager(&player).await;
+        let uuid = Runtime::uuid_of(&player);
+        let name = player.get_name();
+        let Ok(svc) = runtime.service.lock() else {
+            return;
+        };
+        let list = svc.visible_waystones_for(uuid, &name, is_manager, None, false);
+        (
+            WaystoneService::paginate(&list, page, 8),
+            svc.config().general.show_coordinates_in_gui,
+        )
+    } else {
+        let Ok(svc) = runtime.service.lock() else {
+            return;
+        };
+        let list: Vec<_> = svc.all_waystones().cloned().collect();
+        (WaystoneService::paginate(&list, page, 12), true)
+    };
+
+    send(
+        sender,
+        &format!(
+            "&6[SW]&r &eWaystones &7({} total, page {}/{})",
+            slice.total_items, slice.page, slice.total_pages
+        ),
+    );
+    if slice.items.is_empty() {
+        send(sender, "&7  (none)");
+        return;
+    }
+    for ws in slice.items {
+        let coords = if show_coords {
+            format!(
+                " &8[{} {}, {}, {}]",
+                ui::short_world_name(&ws.pos.coord.world),
+                ws.pos.coord.x,
+                ws.pos.coord.y,
+                ws.pos.coord.z
+            )
+        } else {
+            String::new()
+        };
+        send(
+            sender,
+            &format!("&7- &f{} &8({}){coords}", ws.name, ws.visibility.label()),
+        );
+    }
+}
+
+async fn cmd_give(server: &Server, sender: &CommandSender, args: &[String]) {
+    if !sender_is_manager(sender).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:manage).",
+        );
+        return;
+    }
+    let Some(target_name) = args.first() else {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws give <player> <waystone|warp_stone|warp_scroll|return_scroll|bound_scroll|warp_plate> [variant] [amount]",
+        );
+        return;
+    };
+    let Some(item_arg) = args.get(1) else {
+        send(
+            sender,
+            "&6[SW]&r &cMissing item type. &7Try: &b/ws give <player> waystone andesite 1",
+        );
+        return;
+    };
+    let Some(target) = server.get_player_by_name(target_name) else {
+        send(
+            sender,
+            &format!("&6[SW]&r &cPlayer '{target_name}' is not online."),
+        );
+        return;
+    };
+
+    let (variant_arg, amount_arg) = match args.get(2) {
+        Some(a) if a.parse::<u8>().is_ok() => (None, Some(a.as_str())),
+        Some(a) => (Some(a.as_str()), args.get(3).map(String::as_str)),
+        None => (None, None),
+    };
+
+    let kind = match TravelItemKind::parse_cli(item_arg, variant_arg) {
+        Ok(k) => k,
+        Err(err) => {
+            send(sender, &format!("&6[SW]&r &c{err}"));
+            return;
+        }
+    };
+    let amount = amount_arg
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(1)
+        .clamp(1, 64);
+
+    let stack = items::build_item(kind, amount).await;
+    let _ = target.get_inventory().give_item(stack, true).await;
+    send(
+        sender,
+        &format!(
+            "&6[SW]&r &aGave &f{amount}x {}&a to &f{}&a.",
+            kind.pdc_kind(),
+            target.get_name()
+        ),
+    );
+}
+
+async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if !sender_is_manager(sender).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:manage).",
+        );
+        return;
+    }
+    let Some(player) = sender.as_player() else {
+        send(sender, "&6[SW]&r &cOnly players can run /ws place.");
+        return;
+    };
+    let Some(name) = args.first() else {
+        send(sender, "&6[SW]&r &cUsage: &b/ws place \"<name>\" [variant]");
+        return;
+    };
+    let variant = match args.get(1) {
+        Some(v) => match v.parse::<WaystoneVariant>() {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                send(sender, &format!("&6[SW]&r &c{err}"));
+                return;
+            }
+        },
+        None => WaystoneVariant::StoneBrick,
+    };
+
+    let world = player.get_world();
+    let pos = player.get_position();
+    let coord = BlockCoord::new(
+        monument::world_key(&world),
+        pos.0.floor() as i32,
+        pos.1.floor() as i32,
+        pos.2.floor() as i32,
+    );
+    let icon_item = monument::detect_pedestal_icon(&world, &coord);
+    let display_nameplates = runtime
+        .service
+        .lock()
+        .map(|s| s.config().general.display_nameplates)
+        .unwrap_or(true);
+
+    let req = PlaceCheck {
+        name: Some(name.clone()),
+        variant,
+        pos: DimensionPos {
+            coord,
+            yaw: player.get_yaw(),
+        },
+        icon_item,
+        owner_uuid: Some(Runtime::uuid_of(&player)),
+        owner_name: player.get_name(),
+        is_manager: true,
+        bypass_limit: true,
+        now_epoch: Runtime::now_epoch(),
+    };
+    let placed = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        svc.place_waystone(req)
+    };
+    match placed {
+        Ok(ws) => {
+            monument::build_monument_blocks(&world, &ws).await;
+            let np = monument::sync_nameplate(&world, &ws, display_nameplates).await;
+            if let Ok(mut svc) = runtime.service.lock() {
+                let _ = svc.set_nameplate_uuid(ws.id, np);
+            }
+            monument::play_activate_fx(&player, &ws.pos.coord);
+            send(
+                sender,
+                &format!("&6[SW]&r &aPlaced &f{}&a (&7{}&a).", ws.name, ws.variant),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws rename \"<waystone>\" \"<new-name>\"",
+        );
+        return;
+    }
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(sender).await;
+    let new_name = args[1..].join(" ");
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
+            Some(id) => svc.rename_waystone(id, actor, is_manager, &new_name),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(ws) => {
+            ui::refresh_waystone_nameplate(runtime, &ws).await;
+            send(
+                sender,
+                &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws visibility \"<waystone>\" <discoverable|public|private>",
+        );
+        return;
+    }
+    let vis = match args[1].parse::<Visibility>() {
+        Ok(v) => v,
+        Err(err) => {
+            send(sender, &format!("&6[SW]&r &c{err}"));
+            return;
+        }
+    };
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(sender).await;
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
+            Some(id) => svc.set_visibility(id, actor, is_manager, vis),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(ws) => {
+            ui::refresh_waystone_nameplate(runtime, &ws).await;
+            send(
+                sender,
+                &format!(
+                    "&6[SW]&r &aSet &f{}&a visibility to &f{}&a.",
+                    ws.name,
+                    ws.visibility.label()
+                ),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws protect \"<waystone>\" <on|off>",
+        );
+        return;
+    }
+    let enabled = match args[1].to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" => true,
+        "off" | "false" | "no" => false,
+        other => {
+            send(
+                sender,
+                &format!("&6[SW]&r &cInvalid value '{other}' (expected on or off)."),
+            );
+            return;
+        }
+    };
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(sender).await;
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&args[0]).map(|w| w.id) {
+            Some(id) => svc.set_protected(id, actor, is_manager, enabled),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(ws) => {
+            ui::refresh_waystone_nameplate(runtime, &ws).await;
+            let state = if ws.protected { "enabled" } else { "disabled" };
+            send(
+                sender,
+                &format!("&6[SW]&r &aProtection {state} for &f{}&a.", ws.name),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" <add|remove|list> [player]",
+        );
+        return;
+    }
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(sender).await;
+    let action = args[1].to_ascii_lowercase();
+    let Ok(mut svc) = runtime.service.lock() else {
+        return;
+    };
+    let Some(ws) = svc.waystone_by_name(&args[0]).cloned() else {
+        send(sender, "&6[SW]&r &cWaystone not found.");
+        return;
+    };
+    match action.as_str() {
+        "list" => {
+            let list = if ws.shared_with.is_empty() {
+                "(none)".to_owned()
+            } else {
+                ws.shared_with.join(", ")
+            };
+            send(
+                sender,
+                &format!("&6[SW]&r &eShared with ({}): &f{list}", ws.name),
+            );
+        }
+        "add" => {
+            let Some(target) = args.get(2) else {
+                send(
+                    sender,
+                    "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" add <player>",
+                );
+                return;
+            };
+            match svc.share_add(ws.id, actor, is_manager, target) {
+                Ok(true) => send(
+                    sender,
+                    &format!("&6[SW]&r &aShared &f{}&a with &f{target}&a.", ws.name),
+                ),
+                Ok(false) => send(
+                    sender,
+                    &format!("&6[SW]&r &7{target} already has access to {}.", ws.name),
+                ),
+                Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+            }
+        }
+        "remove" => {
+            let Some(target) = args.get(2) else {
+                send(
+                    sender,
+                    "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" remove <player>",
+                );
+                return;
+            };
+            match svc.share_remove(ws.id, actor, is_manager, target) {
+                Ok(true) => send(
+                    sender,
+                    &format!("&6[SW]&r &eRemoved &f{target}&e from &f{}&e.", ws.name),
+                ),
+                Ok(false) => send(
+                    sender,
+                    &format!("&6[SW]&r &7{target} was not in {}'s share list.", ws.name),
+                ),
+                Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+            }
+        }
+        _ => send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" <add|remove|list> [player]",
+        ),
+    }
+}
+
+async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String], hidden: bool) {
+    let Some(player) = sender.as_player() else {
+        send(sender, "&6[SW]&r &cOnly players can hide/unhide waystones.");
+        return;
+    };
+    let name = args.join(" ");
+    if name.trim().is_empty() {
+        let verb = if hidden { "hide" } else { "unhide" };
+        send(
+            sender,
+            &format!("&6[SW]&r &cUsage: &b/ws {verb} <waystone>"),
+        );
+        return;
+    }
+    let uuid = Runtime::uuid_of(&player);
+    let pname = player.get_name();
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+            Some((id, clean)) => svc.set_hidden(uuid, &pname, id, hidden).map(|()| clean),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(clean) => {
+            let verb = if hidden { "Hidden" } else { "Restored" };
+            send(
+                sender,
+                &format!("&6[SW]&r &a{verb} &f{clean}&a in your Waystones list."),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    let Some(player) = sender.as_player() else {
+        send(sender, "&6[SW]&r &cOnly players can forget waystones.");
+        return;
+    };
+    let name = args.join(" ");
+    if name.trim().is_empty() {
+        send(sender, "&6[SW]&r &cUsage: &b/ws forget <waystone>");
+        return;
+    }
+    let uuid = Runtime::uuid_of(&player);
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+            Some((id, clean)) => svc
+                .forget_waystone(uuid, id)
+                .map(|removed| (removed, clean)),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok((true, clean)) => send(sender, &format!("&6[SW]&r &eForgot Waystone &f{clean}&e.")),
+        Ok((false, clean)) => send(
+            sender,
+            &format!("&6[SW]&r &7You had not discovered {clean}."),
+        ),
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    let Some(player) = sender.as_player() else {
+        send(sender, "&6[SW]&r &cOnly players can pin waystones.");
+        return;
+    };
+    let name = args.join(" ");
+    if name.trim().is_empty() {
+        send(sender, "&6[SW]&r &cUsage: &b/ws pin <waystone>");
+        return;
+    }
+    let uuid = Runtime::uuid_of(&player);
+    let pname = player.get_name();
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&name).map(|w| (w.id, w.name.clone())) {
+            Some((id, clean)) => svc.toggle_pin(uuid, &pname, id).map(|p| (p, clean)),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok((true, clean)) => send(
+            sender,
+            &format!("&6[SW]&r &aPinned &f{clean}&a to the top of your list."),
+        ),
+        Ok((false, clean)) => send(sender, &format!("&6[SW]&r &eUnpinned &f{clean}&e.")),
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    let Some(player) = sender.as_player() else {
+        send(
+            sender,
+            "&6[SW]&r &cOnly players can reorder their waystone list.",
+        );
+        return;
+    };
+    if args.len() < 2 {
+        send(
+            sender,
+            "&6[SW]&r &cUsage: &b/ws reorder \"<waystone>\" <up|down|top>",
+        );
+        return;
+    }
+    let action = match args[1].to_ascii_lowercase().as_str() {
+        "up" => ReorderAction::Up,
+        "down" => ReorderAction::Down,
+        "top" => ReorderAction::Top,
+        other => {
+            send(
+                sender,
+                &format!("&6[SW]&r &cInvalid direction '{other}' (expected up, down, or top)."),
+            );
+            return;
+        }
+    };
+    let uuid = Runtime::uuid_of(&player);
+    let pname = player.get_name();
+    let is_manager = Runtime::is_manager(&player).await;
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc
+            .waystone_by_name(&args[0])
+            .map(|w| (w.id, w.name.clone()))
+        {
+            Some((id, clean)) => svc
+                .reorder_waystone(uuid, &pname, is_manager, id, action)
+                .map(|()| clean),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(clean) => send(
+            sender,
+            &format!("&6[SW]&r &aUpdated order for &f{clean}&a."),
+        ),
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+    let name = args.join(" ");
+    if name.trim().is_empty() {
+        send(sender, "&6[SW]&r &cUsage: &b/ws remove <waystone>");
+        return;
+    }
+    let actor = sender.as_player().map(|p| Runtime::uuid_of(&p));
+    let is_manager = sender_is_manager(sender).await;
+    let res = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        match svc.waystone_by_name(&name).map(|w| w.id) {
+            Some(id) => svc.remove_waystone(id, actor, is_manager),
+            None => Err(stonywaystones_core::Error::WaystoneNotFound),
+        }
+    };
+    match res {
+        Ok(removed) => {
+            if let Some(world) = monument::find_world(&runtime.server, &removed.pos.coord.world) {
+                monument::remove_nameplate(&world, &removed);
+                monument::clear_monument_blocks(&world, &removed).await;
+            }
+            send(
+                sender,
+                &format!("&6[SW]&r &eRemoved Waystone &f{}&e.", removed.name),
+            );
+        }
+        Err(err) => send(sender, &format!("&6[SW]&r &c{err}")),
+    }
+}
+
+async fn cmd_reload(runtime: &Arc<Runtime>, sender: &CommandSender) {
+    if !sender_is_admin(sender).await {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:admin).",
+        );
+        return;
+    }
+    let cfg_path = runtime.data_dir.join("config.toml");
+    let cfg = match Config::ensure_file(&cfg_path) {
+        Ok(c) => c,
+        Err(err) => {
+            send(
+                sender,
+                &format!("&6[SW]&r &cFailed to reload config.toml: {err}"),
+            );
+            return;
+        }
+    };
+    if let Ok(mut svc) = runtime.service.lock() {
+        svc.set_config(cfg);
+    }
+    let (rebuilt, _) = runtime.rebuild_all_monuments().await;
+    send(
+        sender,
+        &format!("&6[SW]&r &aReloaded config.toml and synced &f{rebuilt}&a Waystone nameplate(s)."),
+    );
+}

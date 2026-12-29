@@ -1,0 +1,977 @@
+//! Dual native UI: steal-proof Chest GUI (+ private chat prompts) for Java, native Forms for Bedrock.
+
+use std::sync::Arc;
+
+use pumpkin_plugin_api::TextComponent;
+use pumpkin_plugin_api::forms::{CustomFormBuilder, FormResponse, SimpleFormBuilder};
+use pumpkin_plugin_api::gui::Gui;
+use pumpkin_plugin_api::item_stack::ItemStack;
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::screens_wit::Screen;
+use stonywaystones_core::{BlockCoord, Visibility, Waystone, WaystoneService};
+use uuid::Uuid;
+
+use crate::monument;
+use crate::runtime::{
+    BedrockFormKind, BedrockSession, ChatPrompt, ChatPromptAction, GuiSession, Runtime,
+};
+
+/// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
+pub const SLOTS_PER_PAGE: usize = 27;
+
+// Toolbar slot indices on row 4 (slots 27..36)
+/// Previous page button slot.
+pub const SLOT_PREV: u32 = 27;
+/// Current waystone visibility toggle slot (owners/managers).
+pub const SLOT_VISIBILITY: u32 = 29;
+/// Current waystone protection toggle slot (owners/managers).
+pub const SLOT_PROTECTION: u32 = 30;
+/// Current waystone rename prompt button slot (owners/managers).
+pub const SLOT_RENAME: u32 = 31;
+/// Current waystone share-with-players prompt button slot (owners/managers).
+pub const SLOT_SHARE: u32 = 32;
+/// Page info indicator slot.
+pub const SLOT_INFO: u32 = 33;
+/// Next page button slot.
+pub const SLOT_NEXT: u32 = 35;
+
+/// Opens the best native UI for `player` (Bedrock Form for Bedrock clients, Chest GUI for Java clients).
+pub async fn open_waystone_menu(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    source_waystone: Option<Uuid>,
+    linking_plate: Option<Uuid>,
+    used_warp_stone: bool,
+    used_warp_scroll: bool,
+    page: usize,
+) {
+    if player.as_bedrock().is_some() {
+        open_bedrock_waystone_form(
+            runtime,
+            player,
+            source_waystone,
+            linking_plate,
+            used_warp_stone,
+            used_warp_scroll,
+        )
+        .await;
+    } else {
+        open_java_chest_gui(
+            runtime,
+            player,
+            source_waystone,
+            linking_plate,
+            used_warp_stone,
+            used_warp_scroll,
+            page,
+        )
+        .await;
+    }
+}
+
+/// Opens the paginated 4-row Chest GUI (`Generic9x4`) for Java players.
+pub async fn open_java_chest_gui(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    source_waystone: Option<Uuid>,
+    linking_plate: Option<Uuid>,
+    used_warp_stone: bool,
+    used_warp_scroll: bool,
+    page: usize,
+) {
+    let player_uuid = Runtime::uuid_of(player);
+    let player_name = player.get_name();
+    let is_manager = Runtime::is_manager(player).await;
+    let bypass = Runtime::travel_bypass_for(player, used_warp_scroll).await;
+    let origin_pos = player.get_position();
+    let origin_coord = BlockCoord::new(
+        monument::world_key(&player.get_world()),
+        origin_pos.0.floor() as i32,
+        origin_pos.1.floor() as i32,
+        origin_pos.2.floor() as i32,
+    );
+
+    let (slice, source_ws, can_manage_source, show_coords, pinned_ids, xp_costs) = {
+        let Ok(svc) = runtime.service.lock() else {
+            return;
+        };
+        let visible = svc.visible_waystones_for(
+            player_uuid,
+            &player_name,
+            is_manager,
+            source_waystone,
+            false,
+        );
+        let slice = WaystoneService::paginate(&visible, page, SLOTS_PER_PAGE);
+        let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
+        let can_manage = src
+            .as_ref()
+            .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
+        let pinned: Vec<Uuid> = svc
+            .player_profile(player_uuid)
+            .map(|p| p.pinned.clone())
+            .unwrap_or_default();
+        let costs: Vec<(u32, bool, Option<u32>)> = slice
+            .items
+            .iter()
+            .map(|w| {
+                let cross = !origin_coord.world.eq_ignore_ascii_case(&w.pos.coord.world);
+                let dist = origin_coord
+                    .horizontal_distance(&w.pos.coord)
+                    .map(|d| d.round() as u32);
+                let xp = svc.compute_xp_cost(cross, dist, &bypass);
+                (xp, cross, dist)
+            })
+            .collect();
+        (
+            slice,
+            src,
+            can_manage,
+            svc.config().general.show_coordinates_in_gui,
+            pinned,
+            costs,
+        )
+    };
+
+    let title = if linking_plate.is_some() {
+        format!("&5Link Warp Plate &8({}/{})", slice.page, slice.total_pages)
+    } else if let Some(ref src) = source_ws {
+        format!("&6{} &8({}/{})", src.name, slice.page, slice.total_pages)
+    } else {
+        format!("&6StonyWaystones &8({}/{})", slice.page, slice.total_pages)
+    };
+
+    let gui = Gui::new(
+        Screen::Generic9x4,
+        TextComponent::from_legacy_string_with_code(&title, '&'),
+    );
+    gui.set_allow_grab_items(false).await;
+    gui.set_allow_put_items(false).await;
+
+    let mut slot_targets = Vec::with_capacity(slice.items.len());
+    for (idx, (ws, (xp, cross, dist))) in slice.items.iter().zip(xp_costs).enumerate() {
+        let is_pinned = pinned_ids.contains(&ws.id);
+        let item = build_waystone_gui_item(
+            ws,
+            is_pinned,
+            show_coords,
+            xp,
+            cross,
+            dist,
+            linking_plate.is_some(),
+        )
+        .await;
+        gui.set_item(idx as u32, item).await;
+        slot_targets.push(ws.id);
+    }
+
+    for slot in 27..36 {
+        let filler = build_button("minecraft:gray_stained_glass_pane", "&8 ", &[]).await;
+        gui.set_item(slot, filler).await;
+    }
+
+    if slice.page > 1 {
+        let prev = build_button(
+            "minecraft:arrow",
+            "&b◀ Previous Page",
+            &[&format!("&7Go to page {}", slice.page - 1)],
+        )
+        .await;
+        gui.set_item(SLOT_PREV, prev).await;
+    }
+    if slice.page < slice.total_pages {
+        let next = build_button(
+            "minecraft:arrow",
+            "&bNext Page ▶",
+            &[&format!("&7Go to page {}", slice.page + 1)],
+        )
+        .await;
+        gui.set_item(SLOT_NEXT, next).await;
+    }
+
+    if let Some(ref src) = source_ws
+        && can_manage_source
+        && linking_plate.is_none()
+    {
+        let (vis_mat, vis_color) = match src.visibility {
+            Visibility::Public => ("minecraft:ender_eye", "&a"),
+            Visibility::Discoverable => ("minecraft:compass", "&b"),
+            Visibility::Private => ("minecraft:iron_door", "&c"),
+        };
+        let vis_btn = build_button(
+            vis_mat,
+            &format!("&eVisibility: {vis_color}{}", src.visibility.label()),
+            &[
+                "&7Click to cycle:",
+                "&bDiscoverable &7-> &aPublic &7-> &cPrivate",
+            ],
+        )
+        .await;
+        gui.set_item(SLOT_VISIBILITY, vis_btn).await;
+
+        let (prot_mat, prot_label) = if src.protected {
+            ("minecraft:shield", "&aProtected")
+        } else {
+            ("minecraft:barrier", "&cUnprotected")
+        };
+        let prot_btn = build_button(
+            prot_mat,
+            &format!("&eProtection: {prot_label}"),
+            &[
+                "&7When protected, only the owner or a manager",
+                "&7can break this waystone (and explosions cannot).",
+                "&eClick to toggle.",
+            ],
+        )
+        .await;
+        gui.set_item(SLOT_PROTECTION, prot_btn).await;
+
+        let rename_btn = build_button(
+            "minecraft:name_tag",
+            "&bRename Waystone",
+            &[
+                &format!("&7Current: &f{}", src.name),
+                "&eClick and type the new name privately in chat.",
+            ],
+        )
+        .await;
+        gui.set_item(SLOT_RENAME, rename_btn).await;
+
+        let share_summary = if src.shared_with.is_empty() {
+            "&7Shared with: &8(none)".to_owned()
+        } else {
+            format!("&7Shared with: &f{}", src.shared_with.join(", "))
+        };
+        let share_btn = build_button(
+            "minecraft:writable_book",
+            "&dManage Shared Players",
+            &[
+                &share_summary,
+                "&eClick and type &fplayer&e to add or &c-player&e to remove.",
+            ],
+        )
+        .await;
+        gui.set_item(SLOT_SHARE, share_btn).await;
+    }
+
+    let info_item = build_button(
+        "minecraft:lodestone",
+        &format!("&6Page {}/{}", slice.page, slice.total_pages),
+        &[
+            &format!("&7Visible Waystones: &f{}", slice.total_items),
+            "&7Left-click a Waystone to warp.",
+            "&7Right-click a Waystone to pin/unpin.",
+        ],
+    )
+    .await;
+    gui.set_item(SLOT_INFO, info_item).await;
+
+    if let Ok(mut guis) = runtime.guis.lock() {
+        guis.insert(
+            player_uuid,
+            GuiSession {
+                source_waystone,
+                linking_plate,
+                used_warp_stone,
+                used_warp_scroll,
+                page: slice.page,
+                slot_targets,
+                can_manage_source,
+            },
+        );
+    }
+
+    player.open_gui(gui).await;
+}
+
+/// Handles a click inside an open StonyWaystones Chest GUI.
+pub async fn handle_gui_click(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    raw_slot: i16,
+    is_right_click: bool,
+) -> bool {
+    let player_uuid = Runtime::uuid_of(player);
+    let session = {
+        let Ok(guis) = runtime.guis.lock() else {
+            return false;
+        };
+        guis.get(&player_uuid).cloned()
+    };
+    let Some(session) = session else {
+        return false;
+    };
+
+    if raw_slot < 0 {
+        return true;
+    }
+    let slot = raw_slot as u32;
+
+    if (slot as usize) < session.slot_targets.len() {
+        let target_id = session.slot_targets[slot as usize];
+
+        if let Some(plate_id) = session.linking_plate {
+            let is_manager = Runtime::is_manager(player).await;
+            let res = {
+                let Ok(mut svc) = runtime.service.lock() else {
+                    return true;
+                };
+                svc.link_warp_plate(plate_id, target_id, Some(player_uuid), is_manager)
+                    .map(|p| {
+                        let target_name = svc
+                            .get_waystone(target_id)
+                            .map(|w| w.name.clone())
+                            .unwrap_or_else(|| target_id.to_string());
+                        (p.name, target_name)
+                    })
+            };
+            if let Ok(mut guis) = runtime.guis.lock() {
+                guis.remove(&player_uuid);
+            }
+            match res {
+                Ok((plate_name, target_name)) => Runtime::send_player(
+                    player,
+                    &format!("&6[SW]&r &aLinked Warp Plate &f{plate_name}&a -> &f{target_name}&a."),
+                ),
+                Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+            }
+            return true;
+        }
+
+        if is_right_click {
+            let player_name = player.get_name();
+            let toggle = {
+                let Ok(mut svc) = runtime.service.lock() else {
+                    return true;
+                };
+                svc.toggle_pin(player_uuid, &player_name, target_id)
+            };
+            if let Ok(pinned) = toggle {
+                let verb = if pinned { "Pinned" } else { "Unpinned" };
+                Runtime::send_actionbar(player, &format!("&e{verb} waystone"));
+                open_java_chest_gui(
+                    runtime,
+                    player,
+                    session.source_waystone,
+                    session.linking_plate,
+                    session.used_warp_stone,
+                    session.used_warp_scroll,
+                    session.page,
+                )
+                .await;
+            }
+            return true;
+        }
+
+        if let Ok(mut guis) = runtime.guis.lock() {
+            guis.remove(&player_uuid);
+        }
+
+        let warp_res = runtime
+            .start_warp(
+                player,
+                target_id,
+                session.used_warp_stone,
+                session.used_warp_scroll,
+            )
+            .await;
+        match warp_res {
+            Ok(()) => {
+                if session.used_warp_scroll {
+                    consume_one_matching_hand_item(player, "warp_scroll").await;
+                }
+            }
+            Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+        }
+        return true;
+    }
+
+    match slot {
+        SLOT_PREV if session.page > 1 => {
+            open_java_chest_gui(
+                runtime,
+                player,
+                session.source_waystone,
+                session.linking_plate,
+                session.used_warp_stone,
+                session.used_warp_scroll,
+                session.page - 1,
+            )
+            .await;
+        }
+        SLOT_NEXT => {
+            open_java_chest_gui(
+                runtime,
+                player,
+                session.source_waystone,
+                session.linking_plate,
+                session.used_warp_stone,
+                session.used_warp_scroll,
+                session.page + 1,
+            )
+            .await;
+        }
+        SLOT_VISIBILITY if session.can_manage_source => {
+            if let Some(src_id) = session.source_waystone {
+                let is_manager = Runtime::is_manager(player).await;
+                let updated = {
+                    let Ok(mut svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    let next = svc
+                        .get_waystone(src_id)
+                        .map(|w| w.visibility.next())
+                        .unwrap_or(Visibility::Discoverable);
+                    svc.set_visibility(src_id, Some(player_uuid), is_manager, next)
+                };
+                match updated {
+                    Ok(ws) => {
+                        refresh_waystone_nameplate(runtime, &ws).await;
+                        Runtime::send_actionbar(
+                            player,
+                            &format!("&eVisibility set to &f{}", ws.visibility.label()),
+                        );
+                        open_java_chest_gui(
+                            runtime,
+                            player,
+                            session.source_waystone,
+                            None,
+                            session.used_warp_stone,
+                            session.used_warp_scroll,
+                            session.page,
+                        )
+                        .await;
+                    }
+                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                }
+            }
+        }
+        SLOT_PROTECTION if session.can_manage_source => {
+            if let Some(src_id) = session.source_waystone {
+                let is_manager = Runtime::is_manager(player).await;
+                let updated = {
+                    let Ok(mut svc) = runtime.service.lock() else {
+                        return true;
+                    };
+                    let next = svc.get_waystone(src_id).is_some_and(|w| !w.protected);
+                    svc.set_protected(src_id, Some(player_uuid), is_manager, next)
+                };
+                match updated {
+                    Ok(ws) => {
+                        refresh_waystone_nameplate(runtime, &ws).await;
+                        let label = if ws.protected { "ON" } else { "OFF" };
+                        Runtime::send_actionbar(player, &format!("&eProtection: &f{label}"));
+                        open_java_chest_gui(
+                            runtime,
+                            player,
+                            session.source_waystone,
+                            None,
+                            session.used_warp_stone,
+                            session.used_warp_scroll,
+                            session.page,
+                        )
+                        .await;
+                    }
+                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                }
+            }
+        }
+        SLOT_RENAME if session.can_manage_source => {
+            if let Some(src_id) = session.source_waystone {
+                if let Ok(mut prompts) = runtime.chat_prompts.lock() {
+                    prompts.insert(
+                        player_uuid,
+                        ChatPrompt {
+                            waystone_id: src_id,
+                            action: ChatPromptAction::Rename,
+                            expires_at: Runtime::now_epoch() + 30,
+                        },
+                    );
+                }
+                Runtime::send_player(
+                    player,
+                    "&6[SW]&r &eClose this menu and type the new Waystone name in chat (or &7cancel&e) within 30s — your reply stays private.",
+                );
+            }
+        }
+        SLOT_SHARE if session.can_manage_source => {
+            if let Some(src_id) = session.source_waystone {
+                if let Ok(mut prompts) = runtime.chat_prompts.lock() {
+                    prompts.insert(
+                        player_uuid,
+                        ChatPrompt {
+                            waystone_id: src_id,
+                            action: ChatPromptAction::Share,
+                            expires_at: Runtime::now_epoch() + 30,
+                        },
+                    );
+                }
+                Runtime::send_player(
+                    player,
+                    "&6[SW]&r &eClose this menu and type usernames in chat to share (e.g. &fAlice, Bob&e or &c-Bob&e to remove; &7cancel&e to abort). Replies stay private.",
+                );
+            }
+        }
+        _ => {}
+    }
+
+    true
+}
+
+/// Opens a native Bedrock `SimpleForm` listing visible Waystones (+ optional Manage button).
+async fn open_bedrock_waystone_form(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    source_waystone: Option<Uuid>,
+    linking_plate: Option<Uuid>,
+    used_warp_stone: bool,
+    used_warp_scroll: bool,
+) {
+    let Some(bedrock) = player.as_bedrock() else {
+        return;
+    };
+    let player_uuid = Runtime::uuid_of(player);
+    let player_name = player.get_name();
+    let is_manager = Runtime::is_manager(player).await;
+    let bypass = Runtime::travel_bypass_for(player, used_warp_scroll).await;
+    let origin_pos = player.get_position();
+    let origin_coord = BlockCoord::new(
+        monument::world_key(&player.get_world()),
+        origin_pos.0.floor() as i32,
+        origin_pos.1.floor() as i32,
+        origin_pos.2.floor() as i32,
+    );
+
+    let (visible, source_ws, can_manage, show_coords, xp_costs) = {
+        let Ok(svc) = runtime.service.lock() else {
+            return;
+        };
+        let visible = svc.visible_waystones_for(
+            player_uuid,
+            &player_name,
+            is_manager,
+            source_waystone,
+            false,
+        );
+        let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
+        let can_manage = src
+            .as_ref()
+            .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
+        let costs: Vec<u32> = visible
+            .iter()
+            .map(|w| {
+                let cross = !origin_coord.world.eq_ignore_ascii_case(&w.pos.coord.world);
+                let dist = origin_coord
+                    .horizontal_distance(&w.pos.coord)
+                    .map(|d| d.round() as u32);
+                svc.compute_xp_cost(cross, dist, &bypass)
+            })
+            .collect();
+        (
+            visible,
+            src,
+            can_manage,
+            svc.config().general.show_coordinates_in_gui,
+            costs,
+        )
+    };
+
+    let title = if linking_plate.is_some() {
+        "Link Warp Plate".to_owned()
+    } else if let Some(ref src) = source_ws {
+        format!("Waystone: {}", src.name)
+    } else {
+        "StonyWaystones".to_owned()
+    };
+    let subtitle = if visible.is_empty() {
+        "No other Waystones available yet. Discover or place more Waystones!".to_owned()
+    } else if linking_plate.is_some() {
+        "Select a destination Waystone for this Warp Plate:".to_owned()
+    } else {
+        "Select a Waystone to teleport:".to_owned()
+    };
+
+    let mut form =
+        SimpleFormBuilder::new(TextComponent::text(&title), TextComponent::text(&subtitle));
+
+    let mut targets = Vec::with_capacity(visible.len());
+    for (ws, xp) in visible.iter().zip(xp_costs) {
+        let mut label = ws.name.clone();
+        if show_coords {
+            label.push_str(&format!(
+                "\n{} ({}, {}, {})",
+                short_world_name(&ws.pos.coord.world),
+                ws.pos.coord.x,
+                ws.pos.coord.y,
+                ws.pos.coord.z
+            ));
+        }
+        if xp > 0 && linking_plate.is_none() {
+            label.push_str(&format!(" • {xp} XP"));
+        }
+        form = form.button(TextComponent::text(&label), None);
+        targets.push(ws.id);
+    }
+
+    let has_manage_button = source_ws.is_some() && can_manage && linking_plate.is_none();
+    if has_manage_button {
+        form = form.button(TextComponent::text("Manage This Waystone"), None);
+    }
+
+    let form_id = bedrock.open_form(form.build()).await;
+    if let Ok(mut forms) = runtime.bedrock_forms.lock() {
+        forms.insert(
+            form_id,
+            BedrockSession {
+                player_uuid,
+                kind: BedrockFormKind::WaystoneList {
+                    source_waystone,
+                    linking_plate,
+                    used_warp_stone,
+                    used_warp_scroll,
+                    targets,
+                    has_manage_button,
+                },
+            },
+        );
+    }
+}
+
+/// Opens a native Bedrock `CustomForm` for owners/managers to edit a Waystone's settings.
+async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, waystone_id: Uuid) {
+    let Some(bedrock) = player.as_bedrock() else {
+        return;
+    };
+    let ws = {
+        let Ok(svc) = runtime.service.lock() else {
+            return;
+        };
+        svc.get_waystone(waystone_id).cloned()
+    };
+    let Some(ws) = ws else {
+        return;
+    };
+    let vis_idx = match ws.visibility {
+        Visibility::Discoverable => 0,
+        Visibility::Public => 1,
+        Visibility::Private => 2,
+    };
+    let form = CustomFormBuilder::new(TextComponent::text(&format!("Manage: {}", ws.name)))
+        .input(
+            TextComponent::text("Waystone Name"),
+            "Enter name",
+            ws.name.clone(),
+        )
+        .dropdown(
+            TextComponent::text("Visibility"),
+            vec![
+                "Discoverable".to_owned(),
+                "Public".to_owned(),
+                "Private".to_owned(),
+            ],
+            vis_idx,
+        )
+        .toggle(TextComponent::text("Protected"), ws.protected)
+        .input(
+            TextComponent::text("Shared Players (comma-separated)"),
+            "Alice, Bob",
+            ws.shared_with.join(", "),
+        )
+        .build();
+
+    let form_id = bedrock.open_form(form).await;
+    if let Ok(mut forms) = runtime.bedrock_forms.lock() {
+        forms.insert(
+            form_id,
+            BedrockSession {
+                player_uuid: Runtime::uuid_of(player),
+                kind: BedrockFormKind::ManageWaystone { waystone_id },
+            },
+        );
+    }
+}
+
+/// Routes a `BedrockFormResponseEvent` back to the owning `BedrockSession`.
+pub async fn handle_bedrock_form_response(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    form_id: u32,
+    response_data: Option<String>,
+) {
+    let session = {
+        let Ok(mut forms) = runtime.bedrock_forms.lock() else {
+            return;
+        };
+        forms.remove(&form_id)
+    };
+    let Some(session) = session else {
+        return;
+    };
+    let player_uuid = Runtime::uuid_of(player);
+    if session.player_uuid != player_uuid {
+        return;
+    }
+
+    match (session.kind, FormResponse::parse(response_data)) {
+        (
+            BedrockFormKind::WaystoneList {
+                source_waystone,
+                linking_plate,
+                used_warp_stone,
+                used_warp_scroll,
+                targets,
+                has_manage_button,
+            },
+            FormResponse::Simple(idx),
+        ) => {
+            let idx = idx as usize;
+            if idx < targets.len() {
+                let target_id = targets[idx];
+                if let Some(plate_id) = linking_plate {
+                    let is_manager = Runtime::is_manager(player).await;
+                    let res = {
+                        let Ok(mut svc) = runtime.service.lock() else {
+                            return;
+                        };
+                        svc.link_warp_plate(plate_id, target_id, Some(player_uuid), is_manager)
+                    };
+                    match res {
+                        Ok(p) => Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &aLinked Warp Plate &f{}&a.", p.name),
+                        ),
+                        Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                    }
+                    return;
+                }
+                match runtime
+                    .start_warp(player, target_id, used_warp_stone, used_warp_scroll)
+                    .await
+                {
+                    Ok(()) => {
+                        if used_warp_scroll {
+                            consume_one_matching_hand_item(player, "warp_scroll").await;
+                        }
+                    }
+                    Err(err) => Runtime::send_player(player, &format!("&6[SW]&r &c{err}")),
+                }
+            } else if has_manage_button
+                && idx == targets.len()
+                && let Some(src_id) = source_waystone
+            {
+                open_bedrock_manage_form(runtime, player, src_id).await;
+            }
+        }
+        (BedrockFormKind::ManageWaystone { waystone_id }, FormResponse::Custom(values)) => {
+            let is_manager = Runtime::is_manager(player).await;
+            let new_name = values.first().and_then(|v| v.as_str()).map(str::trim);
+            let vis = match values.get(1).and_then(|v| v.as_u64()) {
+                Some(1) => Visibility::Public,
+                Some(2) => Visibility::Private,
+                _ => Visibility::Discoverable,
+            };
+            let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
+            let shared_raw = values.get(3).and_then(|v| v.as_str()).unwrap_or("");
+
+            let updated = {
+                let Ok(mut svc) = runtime.service.lock() else {
+                    return;
+                };
+                if let Some(name) = new_name
+                    && !name.is_empty()
+                {
+                    let current_name = svc
+                        .get_waystone(waystone_id)
+                        .map(|w| w.name.clone())
+                        .unwrap_or_default();
+                    if !name.eq(&current_name)
+                        && let Err(err) =
+                            svc.rename_waystone(waystone_id, Some(player_uuid), is_manager, name)
+                    {
+                        Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                        return;
+                    }
+                }
+                if let Err(err) =
+                    svc.set_visibility(waystone_id, Some(player_uuid), is_manager, vis)
+                {
+                    Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                    return;
+                }
+                if let Err(err) =
+                    svc.set_protected(waystone_id, Some(player_uuid), is_manager, protected)
+                {
+                    Runtime::send_player(player, &format!("&6[SW]&r &c{err}"));
+                    return;
+                }
+                let existing: Vec<String> = svc
+                    .get_waystone(waystone_id)
+                    .map(|w| w.shared_with.clone())
+                    .unwrap_or_default();
+                for old in existing {
+                    let _ = svc.share_remove(waystone_id, Some(player_uuid), is_manager, &old);
+                }
+                for entry in shared_raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = svc.share_add(waystone_id, Some(player_uuid), is_manager, entry);
+                }
+                svc.get_waystone(waystone_id).cloned()
+            };
+
+            if let Some(ws) = updated {
+                refresh_waystone_nameplate(runtime, &ws).await;
+                Runtime::send_player(
+                    player,
+                    &format!("&6[SW]&r &aUpdated Waystone &f{}&a.", ws.name),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Refreshes a single waystone's floating TextDisplay nameplate in the world.
+pub async fn refresh_waystone_nameplate(runtime: &Arc<Runtime>, ws: &Waystone) {
+    let enabled = runtime
+        .service
+        .lock()
+        .map(|s| s.config().general.display_nameplates)
+        .unwrap_or(true);
+    let Some(world) = monument::find_world(&runtime.server, &ws.pos.coord.world) else {
+        return;
+    };
+    let np = monument::sync_nameplate(&world, ws, enabled).await;
+    if let Ok(mut svc) = runtime.service.lock() {
+        let _ = svc.set_nameplate_uuid(ws.id, np);
+    }
+}
+
+/// Consumes 1 item from main or off hand if it matches `expected_kind` in PDC.
+pub async fn consume_one_matching_hand_item(player: &Player, expected_kind: &str) {
+    let inv = player.get_inventory();
+    for is_main in [true, false] {
+        let stack = if is_main {
+            inv.get_main_hand()
+        } else {
+            inv.get_off_hand()
+        };
+        let Some(item) = stack else { continue };
+        let Some(id) = crate::items::identify_item(&item).await else {
+            continue;
+        };
+        if id.kind.pdc_kind() != expected_kind {
+            continue;
+        }
+        let count = item.get_count().await;
+        if count <= 1 {
+            if is_main {
+                inv.set_main_hand(None).await;
+            } else {
+                inv.set_off_hand(None).await;
+            }
+        } else {
+            item.set_count(count - 1).await;
+            if is_main {
+                inv.set_main_hand(Some(item)).await;
+            } else {
+                inv.set_off_hand(Some(item)).await;
+            }
+        }
+        return;
+    }
+}
+
+async fn build_waystone_gui_item(
+    ws: &Waystone,
+    is_pinned: bool,
+    show_coords: bool,
+    xp_cost: u32,
+    cross_dimension: bool,
+    distance: Option<u32>,
+    is_linking_plate: bool,
+) -> ItemStack {
+    let item = ItemStack::new(&ws.icon_item, 1);
+    let pin_prefix = if is_pinned { "&e★ " } else { "" };
+    let color = match ws.visibility {
+        Visibility::Public => "&a",
+        Visibility::Discoverable => "&b",
+        Visibility::Private => "&d",
+    };
+    item.set_custom_name(Some(TextComponent::from_legacy_string_with_code(
+        &format!("{pin_prefix}{color}&l{}", ws.name),
+        '&',
+    )))
+    .await;
+    if is_pinned {
+        item.set_enchantment_glint_override(Some(true)).await;
+    }
+
+    let mut lore_lines = Vec::new();
+    lore_lines.push(format!(
+        "&7Dimension: &f{}",
+        short_world_name(&ws.pos.coord.world)
+    ));
+    if show_coords {
+        lore_lines.push(format!(
+            "&7Location: &f{}, {}, {}",
+            ws.pos.coord.x, ws.pos.coord.y, ws.pos.coord.z
+        ));
+    }
+    if let Some(d) = distance {
+        lore_lines.push(format!("&7Distance: &f{d} blocks"));
+    } else if cross_dimension {
+        lore_lines.push("&7Distance: &eCross-dimension".to_owned());
+    }
+    lore_lines.push(format!(
+        "&7Visibility: &f{} &8| &7Owner: &f{}",
+        ws.visibility.label(),
+        ws.owner_name
+    ));
+    if is_linking_plate {
+        lore_lines.push("&dLeft-click to link Warp Plate here".to_owned());
+    } else {
+        if xp_cost > 0 {
+            lore_lines.push(format!("&7Cost: &a{xp_cost} XP level(s)"));
+        } else {
+            lore_lines.push("&7Cost: &aFree".to_owned());
+        }
+        lore_lines.push("&eLeft-click to warp &8| &7Right-click to pin".to_owned());
+    }
+
+    let components: Vec<TextComponent> = lore_lines
+        .iter()
+        .map(|l| TextComponent::from_legacy_string_with_code(l, '&'))
+        .collect();
+    item.set_lore(components).await;
+    item
+}
+
+async fn build_button(material: &str, title: &str, lore: &[&str]) -> ItemStack {
+    let item = ItemStack::new(material, 1);
+    item.set_custom_name(Some(TextComponent::from_legacy_string_with_code(
+        title, '&',
+    )))
+    .await;
+    if !lore.is_empty() {
+        let components: Vec<TextComponent> = lore
+            .iter()
+            .map(|l| TextComponent::from_legacy_string_with_code(l, '&'))
+            .collect();
+        item.set_lore(components).await;
+    }
+    item
+}
+
+/// Short human-friendly dimension label.
+#[must_use]
+pub fn short_world_name(world: &str) -> &str {
+    match world {
+        "minecraft:overworld" | "world" => "Overworld",
+        "minecraft:the_nether" | "world_nether" => "The Nether",
+        "minecraft:the_end" | "world_the_end" => "The End",
+        other => other.strip_prefix("minecraft:").unwrap_or(other),
+    }
+}
