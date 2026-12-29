@@ -84,7 +84,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
         match identified.kind {
             TravelItemKind::Waystone(variant) => {
                 if !ev.player.has_permission(PLACE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -106,8 +106,8 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     return;
                 }
 
-                let is_manager = Runtime::is_manager(&ev.player).await;
-                let bypass_limit = Runtime::bypasses_limit(&ev.player).await;
+                let is_manager = self.runtime.is_manager(&ev.player).await;
+                let bypass_limit = self.runtime.bypasses_limit(&ev.player).await;
                 let (allow_anvil, pedestal_icon, display_nameplates) = {
                     let Ok(svc) = self.runtime.service.lock() else {
                         return;
@@ -190,7 +190,13 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 let _ = svc.set_nameplate_uuid(ws_clone.id, np);
                             }
                             if let Some(p) = server.get_player_by_uuid(wit_player) {
-                                monument::play_activate_fx(&p, &ws_clone.pos.coord);
+                                let (particles, sounds) = rt.fx_flags();
+                                monument::play_activate_fx(
+                                    &p,
+                                    &ws_clone.pos.coord,
+                                    particles,
+                                    sounds,
+                                );
                                 Runtime::send_player(
                                     &p,
                                     &format!(
@@ -215,7 +221,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
             }
             TravelItemKind::WarpPlate => {
                 if !ev.player.has_permission(PLACE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -226,6 +232,8 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     let _ = event.set(ev);
                     return;
                 }
+                let is_manager = self.runtime.is_manager(&ev.player).await;
+                let bypass_limit = self.runtime.bypasses_limit(&ev.player).await;
                 let placed = {
                     let Ok(mut svc) = self.runtime.service.lock() else {
                         return;
@@ -238,12 +246,15 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         Some(player_uuid),
                         player_name,
                         identified.custom_name,
+                        is_manager,
+                        bypass_limit,
                         Runtime::now_epoch(),
                     )
                 };
                 match placed {
                     Ok(plate) => {
-                        monument::play_activate_fx(&ev.player, &plate.pos.coord);
+                        let (particles, sounds) = self.runtime.fx_flags();
+                        monument::play_activate_fx(&ev.player, &plate.pos.coord, particles, sounds);
                         Runtime::send_player(
                             &ev.player,
                             &format!(
@@ -301,7 +312,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
             let (actor_uuid, is_manager, is_creative) = match ev.player {
                 Some(ref p) => (
                     Some(Runtime::uuid_of(p)),
-                    Runtime::is_manager(p).await,
+                    self.runtime.is_manager(p).await,
                     p.get_gamemode() == GameMode::Creative,
                 ),
                 None => (None, false, false),
@@ -365,7 +376,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
             let (actor_uuid, is_manager, is_creative) = match ev.player {
                 Some(ref p) => (
                     Some(Runtime::uuid_of(p)),
-                    Runtime::is_manager(p).await,
+                    self.runtime.is_manager(p).await,
                     p.get_gamemode() == GameMode::Creative,
                 ),
                 None => (None, false, false),
@@ -527,7 +538,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
 
             if let Some(ws) = ws {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -561,7 +572,8 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     if !recently_bound {
                         items::bind_scroll_item(&stack, ws.id, &ws.name).await;
                         ev.player.get_inventory().set_main_hand(Some(stack)).await;
-                        monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                        let (particles, sounds) = self.runtime.fx_flags();
+                        monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                         Runtime::send_player(
                             &ev.player,
                             &format!("&6[SW]&r &aBound scroll to Waystone &f{}&a.", ws.name),
@@ -580,7 +592,8 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                         .unwrap_or(false)
                 };
                 if newly {
-                    monument::play_activate_fx(&ev.player, &ws.pos.coord);
+                    let (particles, sounds) = self.runtime.fx_flags();
+                    monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                     Runtime::send_player(
                         &ev.player,
                         &format!("&6[SW]&r &aDiscovered Waystone &f&l{}&a!", ws.name),
@@ -605,7 +618,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             if let Some(plate) = plate
                 && ev.player.is_sneaking()
             {
-                let is_manager = Runtime::is_manager(&ev.player).await;
+                let is_manager = self.runtime.is_manager(&ev.player).await;
                 if !is_manager && plate.owner_uuid != Some(player_uuid) {
                     Runtime::send_player(
                         &ev.player,
@@ -636,7 +649,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
         match held_info.kind {
             TravelItemKind::WarpStone => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -646,7 +659,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     let _ = event.set(ev);
                     return;
                 }
-                let bypass = Runtime::travel_bypass_for(&ev.player, false).await;
+                let bypass = self.runtime.travel_bypass_for(&ev.player, false).await;
                 if !bypass.cooldown {
                     let rem = self
                         .runtime
@@ -672,7 +685,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             }
             TravelItemKind::WarpScroll => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -688,7 +701,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             }
             TravelItemKind::ReturnScroll => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -715,7 +728,12 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 };
                 match self
                     .runtime
-                    .start_warp(&ev.player, target_id, false, true)
+                    .start_warp(
+                        &ev.player,
+                        target_id,
+                        false,
+                        self.runtime.scrolls_waive_xp(),
+                    )
                     .await
                 {
                     Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "return_scroll").await,
@@ -729,7 +747,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             }
             TravelItemKind::BoundScroll => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !Runtime::is_manager(&ev.player).await
+                    && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -750,7 +768,12 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 };
                 match self
                     .runtime
-                    .start_warp(&ev.player, target_id, false, true)
+                    .start_warp(
+                        &ev.player,
+                        target_id,
+                        false,
+                        self.runtime.scrolls_waive_xp(),
+                    )
                     .await
                 {
                     Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "bound_scroll").await,
@@ -1129,7 +1152,7 @@ impl EventHandler<PlayerChatEvent> for OnPlayerChat {
             return;
         }
 
-        let is_manager = Runtime::is_manager(&ev.player).await;
+        let is_manager = self.runtime.is_manager(&ev.player).await;
         match prompt.action {
             ChatPromptAction::Rename => {
                 let res = {
@@ -1317,7 +1340,9 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
             cds.insert(player_uuid, now);
         }
 
-        if !Runtime::has_perm_or_manager(&ev.player, USE_PERM).await {
+        if !self.runtime.is_manager(&ev.player).await
+            && !ev.player.has_permission(USE_PERM.to_owned()).await
+        {
             Runtime::send_actionbar(
                 &ev.player,
                 "&cYou do not have permission to use Warp Plates.",
@@ -1327,7 +1352,12 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
 
         if let Err(err) = self
             .runtime
-            .execute_warp_now(&ev.player, target_id, false, false)
+            .execute_warp_now(
+                &ev.player,
+                target_id,
+                false,
+                !self.runtime.warp_plates_cost_xp(),
+            )
             .await
         {
             Runtime::send_actionbar(&ev.player, &format!("&c{}", Runtime::format_error(&err)));

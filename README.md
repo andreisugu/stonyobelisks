@@ -47,9 +47,15 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 | `/ws rebuild` | Recreate all Waystone monuments & nameplates from storage (`stonywaystones:admin`) |
 | `/ws reload` | Hot-reload `config.toml` and sync nameplates (`stonywaystones:admin`) |
 
-## Permissions
+## Permissions & Standalone `[policy]`
 
-Works with Pumpkin's built-in permissions and auto-discovers all **15** nodes in **StonyPerms**:
+On **standalone PumpkinMC servers** (without a permissions plugin), configure defaults and non-OP managers directly under `[policy]` in `config.toml` and run `/ws reload`:
+
+- `allow_command_warp = false`, `allow_command_menu = false`, `allow_public_visibility = false`
+- `allow_edit_visibility = true`, `allow_edit_protection = true`, `allow_edit_share = true`
+- `managers = ["YourAdminName"]` (case-insensitive usernames granted Manager privileges without `/op`)
+
+With **StonyPerms** (or Pumpkin's built-in permissions), all **15** nodes auto-discover and take their initial defaults from `[policy]`:
 
 | Node | Default | Description |
 | :--- | :--- | :--- |

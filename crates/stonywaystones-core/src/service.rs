@@ -829,6 +829,7 @@ impl WaystoneService {
                 "only the waystone owner or a manager can manage sharing".to_owned(),
             ));
         }
+        let max_shared = self.config.limits.max_shared_per_waystone;
         let ws = self
             .snapshot
             .waystones
@@ -840,6 +841,11 @@ impl WaystoneService {
             .any(|p| p.eq_ignore_ascii_case(&clean))
         {
             return Ok(false);
+        }
+        if !is_manager && max_shared > 0 && ws.shared_with.len() >= max_shared {
+            return Err(Error::AccessDenied(format!(
+                "this waystone has reached the shared-player limit ({max_shared})"
+            )));
         }
         ws.shared_with.push(clean);
         self.commit()?;
@@ -1048,18 +1054,39 @@ impl WaystoneService {
     }
 
     /// Places a step-on Warp Plate at `pos`.
+    #[allow(clippy::too_many_arguments)]
     pub fn place_warp_plate(
         &mut self,
         pos: DimensionPos,
         owner_uuid: Option<Uuid>,
         owner_name: String,
         name: Option<String>,
+        is_manager: bool,
+        bypass_limit: bool,
         now_epoch: i64,
     ) -> Result<WarpPlate> {
         if self.waystone_at(&pos.coord).is_some() || self.warp_plate_at(&pos.coord).is_some() {
             return Err(Error::PlacementDenied(
                 "another waystone or warp plate already occupies this block".to_owned(),
             ));
+        }
+        if !is_manager
+            && !bypass_limit
+            && self.config.limits.max_warp_plates_per_player > 0
+            && let Some(owner) = owner_uuid
+        {
+            let owned = self
+                .snapshot
+                .warp_plates
+                .values()
+                .filter(|p| p.owner_uuid == Some(owner))
+                .count();
+            if owned >= self.config.limits.max_warp_plates_per_player {
+                return Err(Error::PlacementDenied(format!(
+                    "you have reached your warp plate limit ({owned}/{})",
+                    self.config.limits.max_warp_plates_per_player
+                )));
+            }
         }
         let clean_name = match name {
             Some(raw) if !raw.trim().is_empty() => sanitize_name(&raw)?,
@@ -1400,6 +1427,8 @@ mod tests {
                     Some(alice),
                     "Alice".to_owned(),
                     Some("Hub Pad".to_owned()),
+                    false,
+                    false,
                     1_000,
                 )
                 .expect("plate");
@@ -1414,6 +1443,116 @@ mod tests {
         assert_eq!(reloaded.waystone_count(), 3);
         assert_eq!(reloaded.warp_plate_count(), 1);
         assert!(reloaded.revision() >= 6);
+    }
+
+    #[test]
+    fn policy_managers_are_case_insensitive_and_trimmed() {
+        let mut cfg = Config::default();
+        cfg.policy.managers = vec!["  Alice ".to_owned(), String::new(), "BOB".to_owned()];
+        cfg.validate().expect("validate");
+        assert_eq!(cfg.policy.managers, vec!["Alice", "BOB"]);
+        assert!(cfg.policy.is_manager("alice"));
+        assert!(cfg.policy.is_manager("ALICE"));
+        assert!(cfg.policy.is_manager("  bob "));
+        assert!(!cfg.policy.is_manager("charlie"));
+        assert!(!cfg.policy.is_manager(""));
+    }
+
+    #[test]
+    fn default_config_toml_roundtrips_policy_and_new_fields() {
+        let parsed: Config = toml::from_str(crate::config::DEFAULT_CONFIG_TOML).expect("parse");
+        assert_eq!(parsed, Config::default());
+        assert!(!parsed.policy.allow_command_warp);
+        assert!(!parsed.policy.allow_command_menu);
+        assert!(!parsed.policy.allow_public_visibility);
+        assert!(parsed.policy.allow_edit_visibility);
+        assert!(parsed.policy.allow_edit_protection);
+        assert!(parsed.policy.allow_edit_share);
+        assert_eq!(parsed.limits.max_warp_plates_per_player, 10);
+        assert_eq!(parsed.limits.max_shared_per_waystone, 25);
+        assert!(parsed.travel.scrolls_waive_xp);
+        assert!(!parsed.travel.warp_plates_cost_xp);
+        assert!(parsed.travel.enable_particles);
+        assert!(parsed.travel.enable_sounds);
+    }
+
+    #[test]
+    fn enforces_warp_plate_and_shared_player_limits() {
+        let mut cfg = Config::default();
+        cfg.limits.max_warp_plates_per_player = 1;
+        cfg.limits.max_shared_per_waystone = 1;
+        let (_dir, mut svc) = test_service(cfg);
+        let alice = Uuid::new_v4();
+
+        let ws = svc
+            .place_waystone(place_req(Some("Citadel"), 0, alice, "Alice"))
+            .expect("place");
+        assert!(
+            svc.share_add(ws.id, Some(alice), false, "Bob")
+                .expect("share 1")
+        );
+        assert!(
+            !svc.share_add(ws.id, Some(alice), false, "bob")
+                .expect("dedup share")
+        );
+        let err = svc
+            .share_add(ws.id, Some(alice), false, "Charlie")
+            .expect_err("over limit");
+        assert!(err.to_string().contains("shared-player limit (1)"));
+        // Manager bypasses share cap
+        assert!(
+            svc.share_add(ws.id, Some(alice), true, "Charlie")
+                .expect("manager share")
+        );
+
+        let _p1 = svc
+            .place_warp_plate(
+                DimensionPos::new("minecraft:overworld", 10, 64, 10, 0.0),
+                Some(alice),
+                "Alice".to_owned(),
+                None,
+                false,
+                false,
+                1_000,
+            )
+            .expect("plate 1");
+        let err = svc
+            .place_warp_plate(
+                DimensionPos::new("minecraft:overworld", 12, 64, 10, 0.0),
+                Some(alice),
+                "Alice".to_owned(),
+                None,
+                false,
+                false,
+                1_001,
+            )
+            .expect_err("over plate limit");
+        assert!(err.to_string().contains("warp plate limit (1/1)"));
+        // Manager / bypass_limit overrides cap
+        assert!(
+            svc.place_warp_plate(
+                DimensionPos::new("minecraft:overworld", 14, 64, 10, 0.0),
+                Some(alice),
+                "Alice".to_owned(),
+                None,
+                true,
+                false,
+                1_002,
+            )
+            .is_ok()
+        );
+        assert!(
+            svc.place_warp_plate(
+                DimensionPos::new("minecraft:overworld", 16, 64, 10, 0.0),
+                Some(alice),
+                "Alice".to_owned(),
+                None,
+                false,
+                true,
+                1_003,
+            )
+            .is_ok()
+        );
     }
 
     #[test]

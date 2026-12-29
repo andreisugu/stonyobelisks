@@ -14,12 +14,65 @@ use crate::model::Visibility;
 pub struct Config {
     /// General monument, nameplate, and GUI presentation settings.
     pub general: GeneralConfig,
+    /// Standalone policy defaults and non-OP manager usernames.
+    pub policy: PolicyConfig,
     /// Placement caps, minimum spacing, and dimension restrictions.
     pub limits: LimitsConfig,
     /// XP costs, cooldowns, warmup, combat, monster, and vehicle rules.
     pub travel: TravelConfig,
     /// Toggleable crafting recipes for survival balance.
     pub recipes: RecipesConfig,
+}
+
+/// Standalone policy defaults and non-OP manager list.
+///
+/// Works out of the box without a permissions plugin, and also seeds default permission levels
+/// when StonyPerms or Pumpkin permissions are used.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PolicyConfig {
+    /// Allow non-OP players to warp anywhere via `/ws warp <name>`.
+    pub allow_command_warp: bool,
+    /// Allow non-OP players to open the Waystones GUI anywhere via `/ws menu`.
+    pub allow_command_menu: bool,
+    /// Allow non-OP owners to set their Waystones to `Public`.
+    pub allow_public_visibility: bool,
+    /// Allow owners to toggle their Waystones between `Discoverable` and `Private`.
+    pub allow_edit_visibility: bool,
+    /// Allow owners to toggle break and explosion protection on their Waystones.
+    pub allow_edit_protection: bool,
+    /// Allow owners to manage the `Shared With` list on their Waystones.
+    pub allow_edit_share: bool,
+    /// Case-insensitive usernames granted Waystone Manager access without `/op` or a permissions plugin.
+    pub managers: Vec<String>,
+}
+
+impl Default for PolicyConfig {
+    fn default() -> Self {
+        Self {
+            allow_command_warp: false,
+            allow_command_menu: false,
+            allow_public_visibility: false,
+            allow_edit_visibility: true,
+            allow_edit_protection: true,
+            allow_edit_share: true,
+            managers: Vec::new(),
+        }
+    }
+}
+
+impl PolicyConfig {
+    /// Returns `true` if `username` appears in `managers` (case-insensitive, trimmed).
+    #[must_use]
+    pub fn is_manager(&self, username: &str) -> bool {
+        let needle = username.trim();
+        if needle.is_empty() {
+            return false;
+        }
+        self.managers
+            .iter()
+            .any(|m| m.trim().eq_ignore_ascii_case(needle))
+    }
 }
 
 /// General behavior and UI settings.
@@ -67,6 +120,10 @@ pub struct LimitsConfig {
     pub max_per_player: usize,
     /// Maximum waystones across the entire server (`0` = unlimited).
     pub max_server_total: usize,
+    /// Maximum Warp Plates a single player may own (`0` = unlimited).
+    pub max_warp_plates_per_player: usize,
+    /// Maximum players in a single waystone's `Shared With` list (`0` = unlimited).
+    pub max_shared_per_waystone: usize,
     /// Minimum Euclidean horizontal distance in blocks between two waystones in the same world.
     pub min_distance_blocks: u32,
     /// Dimensions where placing or warping to/from waystones is blocked (e.g. `minecraft:the_end`).
@@ -78,6 +135,8 @@ impl Default for LimitsConfig {
         Self {
             max_per_player: 10,
             max_server_total: 0,
+            max_warp_plates_per_player: 10,
+            max_shared_per_waystone: 25,
             min_distance_blocks: 32,
             blacklisted_dimensions: Vec::new(),
         }
@@ -112,10 +171,18 @@ pub struct TravelConfig {
     pub block_when_monsters_nearby: bool,
     /// Radius in blocks for the nearby hostile mob check.
     pub monster_check_radius: f64,
-    /// Bring the player's currently ridden vehicle (horse, boat, camel, etc.) along on warp.
+    /// Bring the player's currently ridden vehicle (horse, boat, camel, etc.) along on same-dimension warps.
     pub teleport_ridden_vehicle: bool,
     /// Cooldown in seconds before a player can trigger a Warp Plate again (prevents ping-pong).
     pub warp_plate_cooldown_seconds: u64,
+    /// Whether Warp/Return/Bound Scrolls waive XP level warp costs.
+    pub scrolls_waive_xp: bool,
+    /// Whether stepping on a linked Warp Plate charges XP levels (`false` = free hub pads).
+    pub warp_plates_cost_xp: bool,
+    /// Play particle bursts on activation, binding, and warping.
+    pub enable_particles: bool,
+    /// Play sound effects on activation, binding, and warping.
+    pub enable_sounds: bool,
 }
 
 impl Default for TravelConfig {
@@ -135,6 +202,10 @@ impl Default for TravelConfig {
             monster_check_radius: 8.0,
             teleport_ridden_vehicle: true,
             warp_plate_cooldown_seconds: 4,
+            scrolls_waive_xp: true,
+            warp_plates_cost_xp: false,
+            enable_particles: true,
+            enable_sounds: true,
         }
     }
 }
@@ -176,6 +247,10 @@ impl Config {
             *dim = dim.trim().to_ascii_lowercase();
         }
         self.limits.blacklisted_dimensions.retain(|d| !d.is_empty());
+        for mgr in &mut self.policy.managers {
+            *mgr = mgr.trim().to_owned();
+        }
+        self.policy.managers.retain(|m| !m.is_empty());
         Ok(())
     }
 
@@ -226,11 +301,32 @@ allow_anvil_rename = true
 # Use the block underneath the waystone as its GUI icon automatically.
 pedestal_block_icon = true
 
+[policy]
+# Standalone server defaults (also used as initial defaults when StonyPerms is installed).
+# Allow non-OP players to warp anywhere via `/ws warp <name>`.
+allow_command_warp = false
+# Allow non-OP players to open the Waystones GUI anywhere via `/ws menu`.
+allow_command_menu = false
+# Allow non-OP owners to set a Waystone to "public" (global visibility).
+allow_public_visibility = false
+# Allow owners to toggle their Waystones between "discoverable" and "private".
+allow_edit_visibility = true
+# Allow owners to toggle break and explosion protection on their Waystones.
+allow_edit_protection = true
+# Allow owners to manage the `Shared With` list on their Waystones.
+allow_edit_share = true
+# Case-insensitive usernames granted Waystone Manager access without /op or a permissions plugin.
+managers = []
+
 [limits]
 # Max waystones per player (0 = unlimited).
 max_per_player = 10
 # Max waystones server-wide (0 = unlimited).
 max_server_total = 0
+# Max Warp Plates per player (0 = unlimited).
+max_warp_plates_per_player = 10
+# Max shared players per Waystone (0 = unlimited).
+max_shared_per_waystone = 25
 # Minimum horizontal distance in blocks between two waystones in the same world.
 min_distance_blocks = 32
 # World/dimension keys where waystones cannot be placed or warped to/from.
@@ -261,12 +357,21 @@ combat_tag_seconds = 10
 block_when_monsters_nearby = true
 # Radius (blocks) checked for nearby hostile mobs.
 monster_check_radius = 8.0
-# Teleport the player's currently ridden vehicle (horse, boat, etc.) together with the player.
+# Same-dimension only (PumpkinMC does not support cross-dimension entity teleports yet).
 teleport_ridden_vehicle = true
 # Anti-bounce cooldown in seconds between Warp Plate triggers.
 warp_plate_cooldown_seconds = 4
+# Whether Warp, Return, and Bound Scrolls waive XP level warp costs.
+scrolls_waive_xp = true
+# Whether stepping on a linked Warp Plate charges XP levels (false = free hub pads).
+warp_plates_cost_xp = false
+# Play particle bursts on activation, binding, and warping.
+enable_particles = true
+# Play sound effects on activation, binding, and warping.
+enable_sounds = true
 
 [recipes]
+# Recipe toggles take effect on server restart (Pumpkin registers recipes at plugin load).
 enable_waystone_recipes = true
 enable_warp_stone = true
 enable_scrolls = true

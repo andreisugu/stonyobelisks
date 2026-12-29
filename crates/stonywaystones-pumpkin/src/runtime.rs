@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use pumpkin_plugin_api::common::Position;
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::{EntityType, Server, TextComponent};
+use stonywaystones_core::config::PolicyConfig;
 use stonywaystones_core::{
     BlockCoord, Config, Error, Result, TravelBypass, TravelRequest, Waystone, WaystoneService,
 };
@@ -16,7 +17,8 @@ use uuid::Uuid;
 use crate::monument;
 use crate::{
     ADMIN_PERM, BYPASS_COMBAT_PERM, BYPASS_COOLDOWN_PERM, BYPASS_COST_PERM, BYPASS_DIMENSION_PERM,
-    BYPASS_LIMIT_PERM, MANAGE_PERM,
+    BYPASS_LIMIT_PERM, COMMAND_MENU_PERM, COMMAND_WARP_PERM, EDIT_PROTECTION_PERM, EDIT_SHARE_PERM,
+    EDIT_VISIBILITY_PERM, MANAGE_PERM, USE_PERM, VISIBILITY_PUBLIC_PERM,
 };
 
 /// Active Chest GUI state for one Java player.
@@ -133,6 +135,8 @@ pub struct Runtime {
     pub server: Server,
     /// Plugin data directory (`plugins/stonywaystones/`).
     pub data_dir: PathBuf,
+    /// Policy settings captured when permissions were registered at `on_load`.
+    pub boot_policy: PolicyConfig,
     /// Core domain & persistence service (never hold this lock across `.await`).
     pub service: Mutex<WaystoneService>,
     /// Open Chest GUI sessions keyed by player UUID.
@@ -159,10 +163,12 @@ impl Runtime {
     /// Creates a new `Runtime` backed by `<data_dir>/waystones.json`.
     pub fn new(server: Server, config: Config, data_dir: PathBuf) -> Result<Self> {
         let store_path = data_dir.join("waystones.json");
+        let boot_policy = config.policy.clone();
         let service = WaystoneService::load(store_path, config)?;
         Ok(Self {
             server,
             data_dir,
+            boot_policy,
             service: Mutex::new(service),
             guis: Mutex::new(HashMap::new()),
             opening_gui: Mutex::new(HashSet::new()),
@@ -229,20 +235,171 @@ impl Runtime {
         player.show_actionbar(TextComponent::from_legacy_string_with_code(msg, '&'));
     }
 
-    /// Checks whether a player holds `node` or manager/admin privileges.
-    pub async fn has_perm_or_manager(player: &Player, node: &str) -> bool {
-        Self::is_manager(player).await || player.has_permission(node.to_owned()).await
+    /// Checks whether a player holds a policy-backed permission, honoring both live
+    /// permission plugins (StonyPerms / Pumpkin) and hot-reloaded `[policy]` changes.
+    pub async fn has_policy_perm(
+        &self,
+        player: &Player,
+        node: &str,
+        current_allow: bool,
+        boot_allow: bool,
+    ) -> bool {
+        if self.is_manager(player).await {
+            return true;
+        }
+        if current_allow == boot_allow {
+            return player.has_permission(node.to_owned()).await;
+        }
+        if current_allow {
+            // Hot-reloaded false -> true: allow unless explicitly denied by permission plugin or `use` is revoked.
+            player.has_permission_set(node) != Some(false)
+                && player.has_permission(USE_PERM.to_owned()).await
+        } else {
+            // Hot-reloaded true -> false: deny unless explicitly granted by permission plugin.
+            player.has_permission_set(node) == Some(true)
+        }
     }
 
-    /// Checks whether a player holds manager/admin privileges.
-    pub async fn is_manager(player: &Player) -> bool {
-        player.has_permission(MANAGE_PERM.to_owned()).await
+    /// Checks `stonywaystones:command.warp` with `[policy].allow_command_warp`.
+    pub async fn can_command_warp(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_command_warp)
+            .unwrap_or(self.boot_policy.allow_command_warp);
+        self.has_policy_perm(
+            player,
+            COMMAND_WARP_PERM,
+            current,
+            self.boot_policy.allow_command_warp,
+        )
+        .await
+    }
+
+    /// Checks `stonywaystones:command.menu` with `[policy].allow_command_menu`.
+    pub async fn can_command_menu(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_command_menu)
+            .unwrap_or(self.boot_policy.allow_command_menu);
+        self.has_policy_perm(
+            player,
+            COMMAND_MENU_PERM,
+            current,
+            self.boot_policy.allow_command_menu,
+        )
+        .await
+    }
+
+    /// Checks `stonywaystones:visibility.public` with `[policy].allow_public_visibility`.
+    pub async fn can_public_visibility(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_public_visibility)
+            .unwrap_or(self.boot_policy.allow_public_visibility);
+        self.has_policy_perm(
+            player,
+            VISIBILITY_PUBLIC_PERM,
+            current,
+            self.boot_policy.allow_public_visibility,
+        )
+        .await
+    }
+
+    /// Checks `stonywaystones:edit.visibility` with `[policy].allow_edit_visibility`.
+    pub async fn can_edit_visibility(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_edit_visibility)
+            .unwrap_or(self.boot_policy.allow_edit_visibility);
+        self.has_policy_perm(
+            player,
+            EDIT_VISIBILITY_PERM,
+            current,
+            self.boot_policy.allow_edit_visibility,
+        )
+        .await
+    }
+
+    /// Checks `stonywaystones:edit.protection` with `[policy].allow_edit_protection`.
+    pub async fn can_edit_protection(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_edit_protection)
+            .unwrap_or(self.boot_policy.allow_edit_protection);
+        self.has_policy_perm(
+            player,
+            EDIT_PROTECTION_PERM,
+            current,
+            self.boot_policy.allow_edit_protection,
+        )
+        .await
+    }
+
+    /// Checks `stonywaystones:edit.share` with `[policy].allow_edit_share`.
+    pub async fn can_edit_share(&self, player: &Player) -> bool {
+        let current = self
+            .service
+            .lock()
+            .map(|s| s.config().policy.allow_edit_share)
+            .unwrap_or(self.boot_policy.allow_edit_share);
+        self.has_policy_perm(
+            player,
+            EDIT_SHARE_PERM,
+            current,
+            self.boot_policy.allow_edit_share,
+        )
+        .await
+    }
+
+    /// Returns `(enable_particles, enable_sounds)` from active config.
+    #[must_use]
+    pub fn fx_flags(&self) -> (bool, bool) {
+        self.service
+            .lock()
+            .map(|s| {
+                let t = &s.config().travel;
+                (t.enable_particles, t.enable_sounds)
+            })
+            .unwrap_or((true, true))
+    }
+
+    /// Returns whether scrolls waive XP level costs according to active config.
+    #[must_use]
+    pub fn scrolls_waive_xp(&self) -> bool {
+        self.service
+            .lock()
+            .map(|s| s.config().travel.scrolls_waive_xp)
+            .unwrap_or(true)
+    }
+
+    /// Returns whether stepping on Warp Plates charges XP levels according to active config.
+    #[must_use]
+    pub fn warp_plates_cost_xp(&self) -> bool {
+        self.service
+            .lock()
+            .map(|s| s.config().travel.warp_plates_cost_xp)
+            .unwrap_or(false)
+    }
+
+    /// Checks whether a player holds manager/admin privileges (either via `[policy].managers` or permissions).
+    pub async fn is_manager(&self, player: &Player) -> bool {
+        let listed = self
+            .service
+            .lock()
+            .is_ok_and(|s| s.config().policy.is_manager(&player.get_name()));
+        listed
+            || player.has_permission(MANAGE_PERM.to_owned()).await
             || player.has_permission(ADMIN_PERM.to_owned()).await
     }
 
     /// Resolves all travel permission bypass flags for `player`.
-    pub async fn travel_bypass_for(player: &Player, item_waives_xp: bool) -> TravelBypass {
-        let manager = Self::is_manager(player).await;
+    pub async fn travel_bypass_for(&self, player: &Player, item_waives_xp: bool) -> TravelBypass {
+        let manager = self.is_manager(player).await;
         TravelBypass {
             cost: manager || player.has_permission(BYPASS_COST_PERM.to_owned()).await,
             cooldown: manager || player.has_permission(BYPASS_COOLDOWN_PERM.to_owned()).await,
@@ -257,8 +414,8 @@ impl Runtime {
     }
 
     /// Checks whether a player bypasses placement limits.
-    pub async fn bypasses_limit(player: &Player) -> bool {
-        Self::is_manager(player).await || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    pub async fn bypasses_limit(&self, player: &Player) -> bool {
+        self.is_manager(player).await || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
     }
 
     /// Returns whether any hostile mob is within `radius` blocks of `player`.
@@ -329,7 +486,7 @@ impl Runtime {
     ) -> Result<()> {
         let player_uuid = Self::uuid_of(player);
         let player_name = player.get_name();
-        let bypass = Self::travel_bypass_for(player, item_waives_xp).await;
+        let bypass = self.travel_bypass_for(player, item_waives_xp).await;
 
         let (warmup_secs, radius) = {
             let svc = self
@@ -411,7 +568,7 @@ impl Runtime {
     ) -> Result<()> {
         let player_uuid = Self::uuid_of(player);
         let player_name = player.get_name();
-        let bypass = Self::travel_bypass_for(player, item_waives_xp).await;
+        let bypass = self.travel_bypass_for(player, item_waives_xp).await;
 
         let (radius, teleport_vehicle, warp_stone_cd_secs) = {
             let svc = self
@@ -471,7 +628,8 @@ impl Runtime {
         monument::ensure_landing_chunks_loaded(&dest_world, &target_ws).await;
         let landing = monument::safe_landing_position(&dest_world, &target_ws);
 
-        monument::play_warp_fx(player, origin_pos);
+        let (particles, sounds) = self.fx_flags();
+        monument::play_warp_fx(player, origin_pos, particles, sounds);
 
         // Pumpkin's host API rejects cross-world teleportation for non-player entities
         // ("Cross-world teleport is not supported for non-player entities"), which would
@@ -527,7 +685,7 @@ impl Runtime {
             );
         }
 
-        monument::play_warp_fx(player, landing);
+        monument::play_warp_fx(player, landing, particles, sounds);
 
         let cost_note = if cost.xp_levels > 0 {
             format!(" &7(-{} XP lvl)", cost.xp_levels)

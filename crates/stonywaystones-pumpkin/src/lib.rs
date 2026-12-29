@@ -95,6 +95,7 @@ impl Plugin for StonyWaystonesPlugin {
         };
 
         let recipes_cfg = config.recipes.clone();
+        let boot_policy = config.policy.clone();
         let runtime = match Runtime::new(context.get_server(), config, data_folder) {
             Ok(rt) => Arc::new(rt),
             Err(err) => {
@@ -106,7 +107,7 @@ impl Plugin for StonyWaystonesPlugin {
             return Err("stonywaystones is already loaded".to_owned());
         }
 
-        register_permissions(&context)?;
+        register_permissions(&context, &boot_policy)?;
         items::register_recipes(&context.get_recipe_manager(), &recipes_cfg).await;
 
         let cmd = commands::build(runtime.clone());
@@ -250,7 +251,18 @@ impl Plugin for StonyWaystonesPlugin {
     }
 }
 
-fn register_permissions(context: &Context) -> Result<()> {
+fn policy_default(allow: bool) -> PermissionDefault {
+    if allow {
+        PermissionDefault::Allow
+    } else {
+        PermissionDefault::Op(PermissionLevel::Two)
+    }
+}
+
+fn register_permissions(
+    context: &Context,
+    policy: &stonywaystones_core::config::PolicyConfig,
+) -> Result<()> {
     let perms = [
         (
             USE_PERM,
@@ -267,37 +279,37 @@ fn register_permissions(context: &Context) -> Result<()> {
         (
             EDIT_VISIBILITY_PERM,
             "Change an owned Waystone's visibility (Discoverable <-> Private)",
-            PermissionDefault::Allow,
+            policy_default(policy.allow_edit_visibility),
             Vec::new(),
         ),
         (
             EDIT_PROTECTION_PERM,
             "Toggle break and explosion protection on owned Waystones",
-            PermissionDefault::Allow,
+            policy_default(policy.allow_edit_protection),
             Vec::new(),
         ),
         (
             EDIT_SHARE_PERM,
             "Manage the private share list on owned Waystones",
-            PermissionDefault::Allow,
+            policy_default(policy.allow_edit_share),
             Vec::new(),
         ),
         (
             VISIBILITY_PUBLIC_PERM,
             "Set a Waystone to Public (global visibility)",
-            PermissionDefault::Op(PermissionLevel::Two),
+            policy_default(policy.allow_public_visibility),
             Vec::new(),
         ),
         (
             COMMAND_WARP_PERM,
             "Warp anywhere via /ws warp <name>",
-            PermissionDefault::Op(PermissionLevel::Two),
+            policy_default(policy.allow_command_warp),
             Vec::new(),
         ),
         (
             COMMAND_MENU_PERM,
             "Open the Waystones GUI anywhere via /ws menu",
-            PermissionDefault::Op(PermissionLevel::Two),
+            policy_default(policy.allow_command_menu),
             Vec::new(),
         ),
         (

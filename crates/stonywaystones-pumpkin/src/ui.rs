@@ -16,7 +16,6 @@ use crate::monument;
 use crate::runtime::{
     BedrockFormKind, BedrockSession, ChatPrompt, ChatPromptAction, GuiSession, Runtime,
 };
-use crate::{EDIT_PROTECTION_PERM, EDIT_SHARE_PERM, EDIT_VISIBILITY_PERM, VISIBILITY_PUBLIC_PERM};
 
 /// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
 pub const SLOTS_PER_PAGE: usize = 27;
@@ -83,12 +82,14 @@ pub async fn open_java_chest_gui(
 ) {
     let player_uuid = Runtime::uuid_of(player);
     let player_name = player.get_name();
-    let is_manager = Runtime::is_manager(player).await;
-    let can_edit_visibility = Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await;
-    let can_set_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
-    let can_edit_protection = Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await;
-    let can_edit_share = Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await;
-    let bypass = Runtime::travel_bypass_for(player, used_warp_scroll).await;
+    let is_manager = runtime.is_manager(player).await;
+    let can_edit_visibility = runtime.can_edit_visibility(player).await;
+    let can_set_public = runtime.can_public_visibility(player).await;
+    let can_edit_protection = runtime.can_edit_protection(player).await;
+    let can_edit_share = runtime.can_edit_share(player).await;
+    let bypass = runtime
+        .travel_bypass_for(player, used_warp_scroll && runtime.scrolls_waive_xp())
+        .await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
         monument::world_key(&player.get_world()),
@@ -357,7 +358,7 @@ pub async fn handle_gui_click(
             if !is_plain_left {
                 return true;
             }
-            let is_manager = Runtime::is_manager(player).await;
+            let is_manager = runtime.is_manager(player).await;
             let res = {
                 let Ok(mut svc) = runtime.service.lock() else {
                     return true;
@@ -424,7 +425,7 @@ pub async fn handle_gui_click(
                 player,
                 target_id,
                 session.used_warp_stone,
-                session.used_warp_scroll,
+                session.used_warp_scroll && runtime.scrolls_waive_xp(),
             )
             .await;
         match warp_res {
@@ -473,15 +474,15 @@ pub async fn handle_gui_click(
         }
         SLOT_VISIBILITY if session.can_manage_source && session.can_edit_visibility => {
             if let Some(src_id) = session.source_waystone {
-                if !Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await {
+                if !runtime.can_edit_visibility(player).await {
                     Runtime::send_player(
                         player,
                         "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.visibility).",
                     );
                     return true;
                 }
-                let is_manager = Runtime::is_manager(player).await;
-                let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
+                let is_manager = runtime.is_manager(player).await;
+                let can_public = runtime.can_public_visibility(player).await;
                 let updated = {
                     let Ok(mut svc) = runtime.service.lock() else {
                         return true;
@@ -527,14 +528,14 @@ pub async fn handle_gui_click(
         }
         SLOT_PROTECTION if session.can_manage_source && session.can_edit_protection => {
             if let Some(src_id) = session.source_waystone {
-                if !Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await {
+                if !runtime.can_edit_protection(player).await {
                     Runtime::send_player(
                         player,
                         "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.protection).",
                     );
                     return true;
                 }
-                let is_manager = Runtime::is_manager(player).await;
+                let is_manager = runtime.is_manager(player).await;
                 let updated = {
                     let Ok(mut svc) = runtime.service.lock() else {
                         return true;
@@ -589,7 +590,7 @@ pub async fn handle_gui_click(
         }
         SLOT_SHARE if session.can_manage_source && session.can_edit_share => {
             if let Some(src_id) = session.source_waystone {
-                if !Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await {
+                if !runtime.can_edit_share(player).await {
                     Runtime::send_player(
                         player,
                         "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
@@ -636,8 +637,10 @@ async fn open_bedrock_waystone_form(
     };
     let player_uuid = Runtime::uuid_of(player);
     let player_name = player.get_name();
-    let is_manager = Runtime::is_manager(player).await;
-    let bypass = Runtime::travel_bypass_for(player, used_warp_scroll).await;
+    let is_manager = runtime.is_manager(player).await;
+    let bypass = runtime
+        .travel_bypass_for(player, used_warp_scroll && runtime.scrolls_waive_xp())
+        .await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
         monument::world_key(&player.get_world()),
@@ -755,7 +758,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
     let Some(ws) = ws else {
         return;
     };
-    let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
+    let can_public = runtime.can_public_visibility(player).await;
     let original_visibility_public = ws.visibility == Visibility::Public;
     let offered_public = can_public || original_visibility_public;
     let (vis_options, vis_idx) = if offered_public {
@@ -848,7 +851,7 @@ pub async fn handle_bedrock_form_response(
             if idx < targets.len() {
                 let target_id = targets[idx];
                 if let Some(plate_id) = linking_plate {
-                    let is_manager = Runtime::is_manager(player).await;
+                    let is_manager = runtime.is_manager(player).await;
                     let res = {
                         let Ok(mut svc) = runtime.service.lock() else {
                             return;
@@ -868,7 +871,12 @@ pub async fn handle_bedrock_form_response(
                     return;
                 }
                 match runtime
-                    .start_warp(player, target_id, used_warp_stone, used_warp_scroll)
+                    .start_warp(
+                        player,
+                        target_id,
+                        used_warp_stone,
+                        used_warp_scroll && runtime.scrolls_waive_xp(),
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -896,11 +904,11 @@ pub async fn handle_bedrock_form_response(
             },
             FormResponse::Custom(values),
         ) => {
-            let is_manager = Runtime::is_manager(player).await;
-            let can_edit_vis = Runtime::has_perm_or_manager(player, EDIT_VISIBILITY_PERM).await;
-            let can_public = Runtime::has_perm_or_manager(player, VISIBILITY_PUBLIC_PERM).await;
-            let can_edit_prot = Runtime::has_perm_or_manager(player, EDIT_PROTECTION_PERM).await;
-            let can_edit_share = Runtime::has_perm_or_manager(player, EDIT_SHARE_PERM).await;
+            let is_manager = runtime.is_manager(player).await;
+            let can_edit_vis = runtime.can_edit_visibility(player).await;
+            let can_public = runtime.can_public_visibility(player).await;
+            let can_edit_prot = runtime.can_edit_protection(player).await;
+            let can_edit_share = runtime.can_edit_share(player).await;
             let new_name = values.first().and_then(|v| v.as_str()).map(str::trim);
             let vis = if offered_public {
                 match values.get(1).and_then(|v| v.as_u64()) {

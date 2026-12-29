@@ -264,37 +264,45 @@ pub fn safe_landing_position(world: &World, ws: &Waystone) -> Position {
     )
 }
 
-/// Plays placement/activation chime and amethyst sparkles.
-pub fn play_activate_fx(player: &Player, coord: &BlockCoord) {
+/// Plays placement/activation chime and amethyst sparkles according to config toggles.
+pub fn play_activate_fx(player: &Player, coord: &BlockCoord, particles: bool, sounds: bool) {
     let pos: Position = (
         f64::from(coord.x) + 0.5,
         f64::from(coord.y) + 1.2,
         f64::from(coord.z) + 0.5,
     );
-    player.play_sound_at(
-        pos,
-        Sound::BlockAmethystBlockChime,
-        SoundCategory::Blocks,
-        1.0,
-        1.15,
-    );
-    player.spawn_particles(Particle::Enchant, pos, 24, (0.45, 0.7, 0.45), 0.15);
+    if sounds {
+        player.play_sound_at(
+            pos,
+            Sound::BlockAmethystBlockChime,
+            SoundCategory::Blocks,
+            1.0,
+            1.15,
+        );
+    }
+    if particles {
+        player.spawn_particles(Particle::Enchant, pos, 24, (0.45, 0.7, 0.45), 0.15);
+    }
 }
 
-/// Plays departure or arrival warp sound and portal particles.
-pub fn play_warp_fx(player: &Player, pos: Position) {
-    player.play_sound_at(
-        pos,
-        Sound::EntityEndermanTeleport,
-        SoundCategory::Players,
-        0.9,
-        1.05,
-    );
-    player.spawn_particles(
-        Particle::ReversePortal,
-        (pos.0, pos.1 + 1.0, pos.2),
-        36,
-        (0.45, 0.85, 0.45),
-        0.12,
-    );
+/// Plays departure or arrival warp sound and portal particles according to config toggles.
+pub fn play_warp_fx(player: &Player, pos: Position, particles: bool, sounds: bool) {
+    if sounds {
+        player.play_sound_at(
+            pos,
+            Sound::EntityEndermanTeleport,
+            SoundCategory::Players,
+            0.9,
+            1.05,
+        );
+    }
+    if particles {
+        player.spawn_particles(
+            Particle::ReversePortal,
+            (pos.0, pos.1 + 1.0, pos.2),
+            36,
+            (0.45, 0.85, 0.45),
+            0.12,
+        );
+    }
 }
