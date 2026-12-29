@@ -1,4 +1,8 @@
-//! The `/waystones` (`/ws`, `/stonywaystones`) Brigadier command tree.
+//! The `/waystones`, `/ws`, and `/stonywaystones` Brigadier command trees.
+//!
+//! Each root alias is registered independently (avoiding Mojang MC-165562 root redirects),
+//! and every subcommand uses real Brigadier literal + per-argument nodes so Pumpkin's
+//! `builder.start` always aligns with the exact token being completed.
 
 use std::sync::Arc;
 
@@ -7,6 +11,7 @@ use pumpkin_plugin_api::command::{
     CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
+use pumpkin_plugin_api::host::command::Number;
 use pumpkin_plugin_api::{Server, TextComponent};
 use stonywaystones_core::{
     BlockCoord, Config, DimensionPos, PlaceCheck, TravelItemKind, Visibility, WarpPlateVariant,
@@ -17,238 +22,1345 @@ use crate::items;
 use crate::monument;
 use crate::runtime::Runtime;
 use crate::ui;
-use crate::{ADMIN_PERM, COMMAND_NAMES, USE_PERM};
+use crate::{ADMIN_PERM, USE_PERM};
 
-/// Builds the `/waystones` (`/ws`, `/stonywaystones`) command tree.
-pub fn build(runtime: Arc<Runtime>) -> Command {
-    let names: Vec<String> = COMMAND_NAMES.iter().map(|s| (*s).to_owned()).collect();
-    let root = Command::new(&names, "Manage and travel between craftable StonyWaystones");
+/// Curated vanilla item IDs suggested for `/ws icon <waystone> <item>`.
+const CURATED_ICONS: &[&str] = &[
+    "beacon",
+    "diamond_block",
+    "emerald_block",
+    "gold_block",
+    "amethyst_block",
+    "ender_pearl",
+    "lodestone",
+    "compass",
+    "nether_star",
+    "iron_block",
+    "copper_block",
+    "quartz_block",
+    "obsidian",
+    "glowstone",
+    "sea_lantern",
+    "crying_obsidian",
+    "respawn_anchor",
+    "end_crystal",
+];
 
-    let arg_tokens = CommandNode::argument("args", &ArgumentType::String(StringType::Greedy))
-        .suggest(WsSuggest {
+/// Builds a standalone Brigadier command tree for a single root name (`waystones`, `ws`, or `stonywaystones`).
+pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
+    let names = vec![root_name.to_owned()];
+    let root = Command::new(&names, "Manage and travel between craftable StonyWaystones").execute(
+        HelpExec {
+            fixed_page: Some(1),
+        },
+    );
+
+    // help [page]
+    let help = CommandNode::literal("help")
+        .execute(HelpExec {
+            fixed_page: Some(1),
+        })
+        .then(
+            CommandNode::argument("page", &ArgumentType::Integer((Some(1), Some(2))))
+                .execute(HelpExec { fixed_page: None }),
+        );
+
+    // info
+    let info = CommandNode::literal("info").execute(InfoExec {
+        runtime: runtime.clone(),
+    });
+
+    // menu
+    let menu = CommandNode::literal("menu").execute(MenuExec {
+        runtime: runtime.clone(),
+    });
+
+    // list [page]
+    let list = CommandNode::literal("list")
+        .execute(ListExec {
             runtime: runtime.clone(),
         })
-        .execute(WsExec {
-            runtime: runtime.clone(),
-        });
+        .then(
+            CommandNode::argument("page", &ArgumentType::Integer((Some(1), Some(999)))).execute(
+                ListExec {
+                    runtime: runtime.clone(),
+                },
+            ),
+        );
 
-    root.execute(WsExec { runtime }).then(arg_tokens)
+    // warp <waystone>
+    let warp = CommandNode::literal("warp").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::Visible { quote: false },
+            })
+            .execute(WarpExec {
+                runtime: runtime.clone(),
+            }),
+    );
+
+    // pin <waystone>
+    let pin = CommandNode::literal("pin").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::Visible { quote: false },
+            })
+            .execute(PinExec {
+                runtime: runtime.clone(),
+            }),
+    );
+
+    // hide <waystone>
+    let hide = CommandNode::literal("hide").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::NotHidden,
+            })
+            .execute(HideExec {
+                runtime: runtime.clone(),
+                hidden: true,
+            }),
+    );
+
+    // unhide <waystone>
+    let unhide = CommandNode::literal("unhide").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::Hidden,
+            })
+            .execute(HideExec {
+                runtime: runtime.clone(),
+                hidden: false,
+            }),
+    );
+
+    // forget <waystone>
+    let forget = CommandNode::literal("forget").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::Discovered,
+            })
+            .execute(ForgetExec {
+                runtime: runtime.clone(),
+            }),
+    );
+
+    // remove <waystone>
+    let remove = CommandNode::literal("remove").then(
+        CommandNode::argument("waystone", &ArgumentType::String(StringType::Greedy))
+            .suggest(WaystoneSuggest {
+                runtime: runtime.clone(),
+                mode: WaystoneSuggestMode::Editable {
+                    quote: false,
+                    include_plates: false,
+                },
+            })
+            .execute(RemoveExec {
+                runtime: runtime.clone(),
+            }),
+    );
+
+    // reorder <waystone> <up|down|top>
+    let reorder_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Visible { quote: true },
+        })
+        .then(CommandNode::literal("up").execute(ReorderExec {
+            runtime: runtime.clone(),
+            action: ReorderAction::Up,
+        }))
+        .then(CommandNode::literal("down").execute(ReorderExec {
+            runtime: runtime.clone(),
+            action: ReorderAction::Down,
+        }))
+        .then(CommandNode::literal("top").execute(ReorderExec {
+            runtime: runtime.clone(),
+            action: ReorderAction::Top,
+        }));
+    let reorder = CommandNode::literal("reorder").then(reorder_ws);
+
+    // give <player> <item> [variant|amount] [amount]
+    let give_waystone = CommandNode::literal("waystone")
+        .execute(GiveExec {
+            runtime: runtime.clone(),
+            item_key: "waystone",
+        })
+        .then(
+            CommandNode::argument(
+                "variant_or_amount",
+                &ArgumentType::String(StringType::SingleWord),
+            )
+            .suggest(VariantSuggest { is_plate: false })
+            .execute(GiveExec {
+                runtime: runtime.clone(),
+                item_key: "waystone",
+            })
+            .then(
+                CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
+                    .execute(GiveExec {
+                        runtime: runtime.clone(),
+                        item_key: "waystone",
+                    }),
+            ),
+        );
+
+    let give_warp_plate = CommandNode::literal("warp_plate")
+        .execute(GiveExec {
+            runtime: runtime.clone(),
+            item_key: "warp_plate",
+        })
+        .then(
+            CommandNode::argument(
+                "variant_or_amount",
+                &ArgumentType::String(StringType::SingleWord),
+            )
+            .suggest(VariantSuggest { is_plate: true })
+            .execute(GiveExec {
+                runtime: runtime.clone(),
+                item_key: "warp_plate",
+            })
+            .then(
+                CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
+                    .execute(GiveExec {
+                        runtime: runtime.clone(),
+                        item_key: "warp_plate",
+                    }),
+            ),
+        );
+
+    let give_player =
+        CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
+            .suggest(OnlinePlayersSuggest)
+            .then(give_waystone)
+            .then(give_warp_plate)
+            .then(give_simple_item(runtime.clone(), "warp_stone"))
+            .then(give_simple_item(runtime.clone(), "warp_scroll"))
+            .then(give_simple_item(runtime.clone(), "return_scroll"))
+            .then(give_simple_item(runtime.clone(), "bound_scroll"));
+    let give = CommandNode::literal("give").then(give_player);
+
+    // place <name> [variant]
+    let place_name = CommandNode::argument("name", &ArgumentType::String(StringType::Quotable))
+        .execute(PlaceExec {
+            runtime: runtime.clone(),
+        })
+        .then(
+            CommandNode::argument("variant", &ArgumentType::String(StringType::SingleWord))
+                .suggest(VariantSuggest { is_plate: false })
+                .execute(PlaceExec {
+                    runtime: runtime.clone(),
+                }),
+        );
+    let place = CommandNode::literal("place").then(place_name);
+
+    // rename <waystone> <new_name>
+    let rename_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: false,
+            },
+        })
+        .then(
+            CommandNode::argument("new_name", &ArgumentType::String(StringType::Greedy)).execute(
+                RenameExec {
+                    runtime: runtime.clone(),
+                },
+            ),
+        );
+    let rename = CommandNode::literal("rename").then(rename_ws);
+
+    // icon <waystone> [hand|reset|<item>]
+    let icon_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: false,
+            },
+        })
+        .execute(IconExec {
+            runtime: runtime.clone(),
+            fixed_mode: Some("hand"),
+        })
+        .then(CommandNode::literal("hand").execute(IconExec {
+            runtime: runtime.clone(),
+            fixed_mode: Some("hand"),
+        }))
+        .then(CommandNode::literal("reset").execute(IconExec {
+            runtime: runtime.clone(),
+            fixed_mode: Some("reset"),
+        }))
+        .then(
+            CommandNode::argument("item", &ArgumentType::String(StringType::SingleWord))
+                .suggest(StaticSuggest(CURATED_ICONS))
+                .execute(IconExec {
+                    runtime: runtime.clone(),
+                    fixed_mode: None,
+                }),
+        );
+    let icon = CommandNode::literal("icon").then(icon_ws);
+
+    // visibility <waystone> <discoverable|public|private>
+    let vis_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: false,
+            },
+        })
+        .then(
+            CommandNode::literal("discoverable").execute(VisibilityExec {
+                runtime: runtime.clone(),
+                visibility: Visibility::Discoverable,
+            }),
+        )
+        .then(CommandNode::literal("public").execute(VisibilityExec {
+            runtime: runtime.clone(),
+            visibility: Visibility::Public,
+        }))
+        .then(CommandNode::literal("private").execute(VisibilityExec {
+            runtime: runtime.clone(),
+            visibility: Visibility::Private,
+        }));
+    let visibility = CommandNode::literal("visibility").then(vis_ws);
+
+    // protect <waystone> <on|off>
+    let prot_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: false,
+            },
+        })
+        .then(CommandNode::literal("on").execute(ProtectExec {
+            runtime: runtime.clone(),
+            enabled: true,
+        }))
+        .then(CommandNode::literal("off").execute(ProtectExec {
+            runtime: runtime.clone(),
+            enabled: false,
+        }));
+    let protect = CommandNode::literal("protect").then(prot_ws);
+
+    // hologram <name> <on|off>
+    let holo_name = CommandNode::argument("name", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: true,
+            },
+        })
+        .then(CommandNode::literal("on").execute(HologramExec {
+            runtime: runtime.clone(),
+            show: true,
+        }))
+        .then(CommandNode::literal("off").execute(HologramExec {
+            runtime: runtime.clone(),
+            show: false,
+        }));
+    let hologram = CommandNode::literal("hologram").then(holo_name);
+
+    // share <waystone> <list|add <player>|remove <player>>
+    let share_ws = CommandNode::argument("waystone", &ArgumentType::String(StringType::Quotable))
+        .suggest(WaystoneSuggest {
+            runtime: runtime.clone(),
+            mode: WaystoneSuggestMode::Editable {
+                quote: true,
+                include_plates: false,
+            },
+        })
+        .then(CommandNode::literal("list").execute(ShareListExec {
+            runtime: runtime.clone(),
+        }))
+        .then(
+            CommandNode::literal("add").then(
+                CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
+                    .suggest(OnlinePlayersSuggest)
+                    .execute(ShareMutExec {
+                        runtime: runtime.clone(),
+                        add: true,
+                    }),
+            ),
+        )
+        .then(
+            CommandNode::literal("remove").then(
+                CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
+                    .suggest(ShareRemoveSuggest {
+                        runtime: runtime.clone(),
+                    })
+                    .execute(ShareMutExec {
+                        runtime: runtime.clone(),
+                        add: false,
+                    }),
+            ),
+        );
+    let share = CommandNode::literal("share").then(share_ws);
+
+    // rebuild & reload
+    let rebuild = CommandNode::literal("rebuild").execute(RebuildExec {
+        runtime: runtime.clone(),
+    });
+    let reload = CommandNode::literal("reload").execute(ReloadExec { runtime });
+
+    root.then(help)
+        .then(info)
+        .then(menu)
+        .then(list)
+        .then(warp)
+        .then(pin)
+        .then(hide)
+        .then(unhide)
+        .then(forget)
+        .then(remove)
+        .then(reorder)
+        .then(give)
+        .then(place)
+        .then(rename)
+        .then(icon)
+        .then(visibility)
+        .then(protect)
+        .then(hologram)
+        .then(share)
+        .then(rebuild)
+        .then(reload)
 }
 
-struct WsExec {
+fn give_simple_item(runtime: Arc<Runtime>, item_key: &'static str) -> CommandNode {
+    CommandNode::literal(item_key)
+        .execute(GiveExec {
+            runtime: runtime.clone(),
+            item_key,
+        })
+        .then(
+            CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
+                .execute(GiveExec { runtime, item_key }),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Execution handlers
+// ---------------------------------------------------------------------------
+
+struct HelpExec {
+    fixed_page: Option<usize>,
+}
+
+impl CommandHandler for HelpExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let page = self
+            .fixed_page
+            .or_else(|| arg_int(&args, "page").map(|n| n.max(1) as usize))
+            .unwrap_or(1);
+        send_help(&sender, page);
+        Ok(1)
+    }
+}
+
+struct InfoExec {
     runtime: Arc<Runtime>,
 }
 
-impl CommandHandler for WsExec {
+impl CommandHandler for InfoExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        cmd_info(&self.runtime, &sender);
+        Ok(1)
+    }
+}
+
+struct MenuExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for MenuExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let Some(player) = sender.as_player() else {
+            send(
+                &sender,
+                "&6[SW]&r &cOnly players can open the Waystones GUI.",
+            );
+            return Ok(1);
+        };
+        if !self.runtime.can_command_menu(&player).await {
+            send(
+                &sender,
+                "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.menu).",
+            );
+            return Ok(1);
+        }
+        ui::open_waystone_menu(&self.runtime, &player, None, None, false, false, 1).await;
+        Ok(1)
+    }
+}
+
+struct ListExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for ListExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let page = arg_int(&args, "page")
+            .map(|n| n.max(1) as usize)
+            .unwrap_or(1);
+        cmd_list(&self.runtime, &sender, page).await;
+        Ok(1)
+    }
+}
+
+struct WarpExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for WarpExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let Some(player) = sender.as_player() else {
+            send(&sender, "&6[SW]&r &cOnly players can warp.");
+            return Ok(1);
+        };
+        if !self.runtime.can_command_warp(&player).await {
+            send(
+                &sender,
+                "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.warp).",
+            );
+            return Ok(1);
+        }
+        let target_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        if target_name.is_empty() {
+            send(&sender, "&6[SW]&r &cUsage: &b/ws warp <waystone>");
+            return Ok(1);
+        }
+        let ident = sender_identity(&self.runtime, &sender).await;
+        let target_id = self
+            .runtime
+            .service
+            .lock()
+            .ok()
+            .and_then(|s| resolve_visible_waystone(&s, &target_name, &ident).map(|w| w.id));
+        let Some(id) = target_id else {
+            send(&sender, "&6[SW]&r &cWaystone not found.");
+            return Ok(1);
+        };
+        if let Err(err) = self.runtime.start_warp(&player, id, false, false).await {
+            send(
+                &sender,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            );
+        }
+        Ok(1)
+    }
+}
+
+struct PinExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for PinExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_pin(&self.runtime, &sender, &name).await;
+        Ok(1)
+    }
+}
+
+struct HideExec {
+    runtime: Arc<Runtime>,
+    hidden: bool,
+}
+
+impl CommandHandler for HideExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_hide(&self.runtime, &sender, &name, self.hidden).await;
+        Ok(1)
+    }
+}
+
+struct ForgetExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for ForgetExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_forget(&self.runtime, &sender, &name).await;
+        Ok(1)
+    }
+}
+
+struct RemoveExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for RemoveExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_remove(&self.runtime, &sender, &name).await;
+        Ok(1)
+    }
+}
+
+struct ReorderExec {
+    runtime: Arc<Runtime>,
+    action: ReorderAction,
+}
+
+impl CommandHandler for ReorderExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_reorder(&self.runtime, &sender, &name, self.action).await;
+        Ok(1)
+    }
+}
+
+struct GiveExec {
+    runtime: Arc<Runtime>,
+    item_key: &'static str,
+}
+
+impl CommandHandler for GiveExec {
     async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
         args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
-        let raw = match args.get_value("args") {
-            Arg::Simple(s) | Arg::Msg(s) => s,
-            _ => String::new(),
+        let Some(player_name) = arg_string(&args, "player") else {
+            return Ok(1);
         };
-        let tokens = tokenize(&raw);
-        dispatch(&self.runtime, &server, &sender, &tokens).await;
+        let has_variant = matches!(self.item_key, "waystone" | "warp_plate");
+        let explicit_amount = arg_int(&args, "amount");
+        let (variant_arg, amount_arg) = if has_variant {
+            match arg_string(&args, "variant_or_amount") {
+                Some(tok) if explicit_amount.is_none() && tok.parse::<i64>().is_ok() => {
+                    (None, Some(tok))
+                }
+                Some(tok) => (Some(tok), explicit_amount.map(|n| n.to_string())),
+                None => (None, explicit_amount.map(|n| n.to_string())),
+            }
+        } else {
+            (None, explicit_amount.map(|n| n.to_string()))
+        };
+        cmd_give(
+            &self.runtime,
+            &server,
+            &sender,
+            &player_name,
+            self.item_key,
+            variant_arg.as_deref(),
+            amount_arg.as_deref(),
+        )
+        .await;
         Ok(1)
     }
 }
 
-struct WsSuggest {
+struct PlaceExec {
     runtime: Arc<Runtime>,
 }
 
-impl CommandSuggestionHandler for WsSuggest {
+impl CommandHandler for PlaceExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let name = arg_string(&args, "name")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        let variant = arg_string(&args, "variant");
+        cmd_place(&self.runtime, &sender, &name, variant.as_deref()).await;
+        Ok(1)
+    }
+}
+
+struct RenameExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for RenameExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        let new_name = arg_string(&args, "new_name")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_rename(&self.runtime, &sender, &ws_name, &new_name).await;
+        Ok(1)
+    }
+}
+
+struct IconExec {
+    runtime: Arc<Runtime>,
+    fixed_mode: Option<&'static str>,
+}
+
+impl CommandHandler for IconExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        let mode = self
+            .fixed_mode
+            .map(ToOwned::to_owned)
+            .or_else(|| arg_string(&args, "item"));
+        cmd_icon(&self.runtime, &sender, &ws_name, mode.as_deref()).await;
+        Ok(1)
+    }
+}
+
+struct VisibilityExec {
+    runtime: Arc<Runtime>,
+    visibility: Visibility,
+}
+
+impl CommandHandler for VisibilityExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_visibility(&self.runtime, &sender, &ws_name, self.visibility).await;
+        Ok(1)
+    }
+}
+
+struct ProtectExec {
+    runtime: Arc<Runtime>,
+    enabled: bool,
+}
+
+impl CommandHandler for ProtectExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_protect(&self.runtime, &sender, &ws_name, self.enabled).await;
+        Ok(1)
+    }
+}
+
+struct HologramExec {
+    runtime: Arc<Runtime>,
+    show: bool,
+}
+
+impl CommandHandler for HologramExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        let name = arg_string(&args, "name")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_hologram(&self.runtime, &sender, &name, self.show).await;
+        Ok(1)
+    }
+}
+
+struct ShareListExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for ShareListExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        cmd_share_list(&self.runtime, &sender, &ws_name).await;
+        Ok(1)
+    }
+}
+
+struct ShareMutExec {
+    runtime: Arc<Runtime>,
+    add: bool,
+}
+
+impl CommandHandler for ShareMutExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let ws_name = arg_string(&args, "waystone")
+            .map(|s| strip_outer_quotes(&s))
+            .unwrap_or_default();
+        let target = arg_string(&args, "player").unwrap_or_default();
+        cmd_share_mut(&self.runtime, &sender, &ws_name, &target, self.add).await;
+        Ok(1)
+    }
+}
+
+struct RebuildExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for RebuildExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        if !sender_is_admin(&sender).await {
+            send(
+                &sender,
+                "&6[SW]&r &cYou do not have permission (requires stonywaystones:admin).",
+            );
+            return Ok(1);
+        }
+        let (rebuilt_ws, rebuilt_plates, skipped) = self.runtime.rebuild_all_monuments().await;
+        send(
+            &sender,
+            &format!(
+                "&6[SW]&r &aRebuilt &f{rebuilt_ws}&a Waystone monument(s) and &f{rebuilt_plates}&a Warp Plate(s) &7({skipped} skipped in unloaded worlds)&a."
+            ),
+        );
+        Ok(1)
+    }
+}
+
+struct ReloadExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for ReloadExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        cmd_reload(&self.runtime, &sender).await;
+        Ok(1)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Suggestion handlers
+// ---------------------------------------------------------------------------
+
+struct StaticSuggest(&'static [&'static str]);
+
+impl CommandSuggestionHandler for StaticSuggest {
+    async fn suggest(
+        &self,
+        _sender: CommandSender,
+        _server: Server,
+        req: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let values = self
+            .0
+            .iter()
+            .filter(|c| matches_suggestion_prefix(c, &req.remaining))
+            .map(|c| CommandSuggestion {
+                value: (*c).to_owned(),
+                tooltip: None,
+            })
+            .collect();
+        CommandSuggestions {
+            start: req.start,
+            length: req.remaining.len() as u32,
+            values,
+        }
+    }
+}
+
+struct OnlinePlayersSuggest;
+
+impl CommandSuggestionHandler for OnlinePlayersSuggest {
+    async fn suggest(
+        &self,
+        _sender: CommandSender,
+        server: Server,
+        req: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let values = server
+            .get_all_players()
+            .into_iter()
+            .map(|p| p.get_name())
+            .filter(|n| matches_suggestion_prefix(n, &req.remaining))
+            .map(|value| CommandSuggestion {
+                value,
+                tooltip: None,
+            })
+            .collect();
+        CommandSuggestions {
+            start: req.start,
+            length: req.remaining.len() as u32,
+            values,
+        }
+    }
+}
+
+struct VariantSuggest {
+    is_plate: bool,
+}
+
+impl CommandSuggestionHandler for VariantSuggest {
+    async fn suggest(
+        &self,
+        _sender: CommandSender,
+        _server: Server,
+        req: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let keys: Vec<&'static str> = if self.is_plate {
+            WarpPlateVariant::ALL.iter().map(|v| v.key()).collect()
+        } else {
+            WaystoneVariant::ALL.iter().map(|v| v.key()).collect()
+        };
+        let values = keys
+            .into_iter()
+            .filter(|k| matches_suggestion_prefix(k, &req.remaining))
+            .map(|k| CommandSuggestion {
+                value: k.to_owned(),
+                tooltip: None,
+            })
+            .collect();
+        CommandSuggestions {
+            start: req.start,
+            length: req.remaining.len() as u32,
+            values,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WaystoneSuggestMode {
+    Visible { quote: bool },
+    NotHidden,
+    Hidden,
+    Discovered,
+    Editable { quote: bool, include_plates: bool },
+}
+
+struct WaystoneSuggest {
+    runtime: Arc<Runtime>,
+    mode: WaystoneSuggestMode,
+}
+
+impl CommandSuggestionHandler for WaystoneSuggest {
+    async fn suggest(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        req: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let ident = sender_identity(&self.runtime, &sender).await;
+        let names = {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return empty_suggestions(req.start);
+            };
+            match self.mode {
+                WaystoneSuggestMode::Visible { quote } => {
+                    let list = match ident.actor_uuid {
+                        Some(uuid) => svc
+                            .visible_waystones_for(
+                                uuid,
+                                &ident.actor_name,
+                                ident.is_manager,
+                                None,
+                                true,
+                            )
+                            .into_iter()
+                            .map(|w| w.name)
+                            .collect::<Vec<_>>(),
+                        None => svc.all_waystones().map(|w| w.name.clone()).collect(),
+                    };
+                    if quote {
+                        list.into_iter().map(|n| quote_if_needed(&n)).collect()
+                    } else {
+                        list
+                    }
+                }
+                WaystoneSuggestMode::NotHidden => match ident.actor_uuid {
+                    Some(uuid) => svc
+                        .visible_waystones_for(
+                            uuid,
+                            &ident.actor_name,
+                            ident.is_manager,
+                            None,
+                            false,
+                        )
+                        .into_iter()
+                        .map(|w| w.name)
+                        .collect(),
+                    None => svc.all_waystones().map(|w| w.name.clone()).collect(),
+                },
+                WaystoneSuggestMode::Hidden => match ident.actor_uuid {
+                    Some(uuid) => {
+                        let hidden_ids = svc
+                            .player_profile(uuid)
+                            .map(|p| p.hidden.clone())
+                            .unwrap_or_default();
+                        svc.visible_waystones_for(
+                            uuid,
+                            &ident.actor_name,
+                            ident.is_manager,
+                            None,
+                            true,
+                        )
+                        .into_iter()
+                        .filter(|w| hidden_ids.contains(&w.id))
+                        .map(|w| w.name)
+                        .collect()
+                    }
+                    None => Vec::new(),
+                },
+                WaystoneSuggestMode::Discovered => match ident.actor_uuid {
+                    Some(uuid) => {
+                        let discovered_ids = svc
+                            .player_profile(uuid)
+                            .map(|p| p.discovered.clone())
+                            .unwrap_or_default();
+                        svc.all_waystones()
+                            .filter(|w| {
+                                discovered_ids.contains(&w.id)
+                                    && svc.can_see(w, uuid, &ident.actor_name, ident.is_manager)
+                            })
+                            .map(|w| w.name.clone())
+                            .collect()
+                    }
+                    None => Vec::new(),
+                },
+                WaystoneSuggestMode::Editable {
+                    quote,
+                    include_plates,
+                } => {
+                    let mut out: Vec<String> = match ident.actor_uuid {
+                        Some(uuid) => svc
+                            .all_waystones()
+                            .filter(|w| svc.can_edit(w, uuid, ident.is_manager))
+                            .map(|w| w.name.clone())
+                            .collect(),
+                        None => svc.all_waystones().map(|w| w.name.clone()).collect(),
+                    };
+                    if include_plates {
+                        let plates: Vec<String> = match ident.actor_uuid {
+                            Some(uuid) => svc
+                                .all_warp_plates()
+                                .filter(|p| svc.can_edit_plate(p, uuid, ident.is_manager))
+                                .map(|p| p.name.clone())
+                                .collect(),
+                            None => svc.all_warp_plates().map(|p| p.name.clone()).collect(),
+                        };
+                        out.extend(plates);
+                    }
+                    if quote {
+                        out.into_iter().map(|n| quote_if_needed(&n)).collect()
+                    } else {
+                        out
+                    }
+                }
+            }
+        };
+
+        let values = names
+            .into_iter()
+            .filter(|n| matches_suggestion_prefix(n, &req.remaining))
+            .map(|value| CommandSuggestion {
+                value,
+                tooltip: None,
+            })
+            .collect();
+        CommandSuggestions {
+            start: req.start,
+            length: req.remaining.len() as u32,
+            values,
+        }
+    }
+}
+
+struct ShareRemoveSuggest {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandSuggestionHandler for ShareRemoveSuggest {
     async fn suggest(
         &self,
         sender: CommandSender,
         server: Server,
         req: SuggestionRequest,
     ) -> CommandSuggestions {
-        let raw = req.input;
-        let parts: Vec<&str> = raw.split_whitespace().collect();
-        let trailing_space = raw.ends_with(' ');
-        let sub_parts: &[&str] = if parts.is_empty() { &[] } else { &parts[1..] };
-        let (idx, prefix) = if trailing_space {
-            (sub_parts.len(), "")
-        } else if let Some(last) = sub_parts.last() {
-            (sub_parts.len() - 1, *last)
-        } else {
-            (0, "")
-        };
-
-        let candidates: Vec<String> = match idx {
-            0 => vec![
-                "help",
-                "info",
-                "menu",
-                "list",
-                "warp",
-                "give",
-                "place",
-                "rename",
-                "icon",
-                "share",
-                "visibility",
-                "protect",
-                "hologram",
-                "hide",
-                "unhide",
-                "forget",
-                "pin",
-                "reorder",
-                "remove",
-                "rebuild",
-                "reload",
-            ]
-            .into_iter()
-            .map(ToOwned::to_owned)
-            .collect(),
-            1 => match sub_parts.first().copied().unwrap_or("") {
-                "give" => server
-                    .get_all_players()
-                    .into_iter()
-                    .map(|p| p.get_name())
-                    .collect(),
-                "warp" | "icon" | "share" | "visibility" | "protect" | "hide" | "unhide"
-                | "forget" | "pin" | "reorder" | "remove" => {
-                    visible_names_for_sender(&self.runtime, &sender).await
-                }
-                "hologram" => {
-                    let mut names = visible_names_for_sender(&self.runtime, &sender).await;
-                    names.extend(editable_plate_names_for_sender(&self.runtime, &sender).await);
-                    names
-                }
-                _ => Vec::new(),
-            },
-            2 => match sub_parts.first().copied().unwrap_or("") {
-                "give" => vec![
-                    "waystone",
-                    "warp_stone",
-                    "warp_scroll",
-                    "return_scroll",
-                    "bound_scroll",
-                    "warp_plate",
-                ]
+        let ident = sender_identity(&self.runtime, &sender).await;
+        let target_ws = extract_share_target_from_input(&req.input);
+        let shared_names: Option<Vec<String>> = target_ws.and_then(|name| {
+            let svc = self.runtime.service.lock().ok()?;
+            let ws = resolve_visible_waystone(&svc, &name, &ident)?;
+            if let Some(actor) = ident.actor_uuid
+                && !svc.can_edit(&ws, actor, ident.is_manager)
+            {
+                return Some(Vec::new());
+            }
+            Some(ws.shared_with)
+        });
+        let candidates: Vec<String> = shared_names.unwrap_or_else(|| {
+            server
+                .get_all_players()
                 .into_iter()
-                .map(ToOwned::to_owned)
-                .collect(),
-                "place" => WaystoneVariant::ALL
-                    .iter()
-                    .map(|v| v.key().to_owned())
-                    .collect(),
-                "visibility" => vec!["discoverable", "public", "private"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                "protect" | "hologram" => vec!["on", "off"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                "share" => vec!["add", "remove", "list"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                "reorder" => vec!["up", "down", "top"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                "icon" => vec!["hand", "reset"]
-                    .into_iter()
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                _ => Vec::new(),
-            },
-            3 => match sub_parts.first().copied().unwrap_or("") {
-                "give" if sub_parts.get(2).copied() == Some("waystone") => WaystoneVariant::ALL
-                    .iter()
-                    .map(|v| v.key().to_owned())
-                    .collect(),
-                "give" if sub_parts.get(2).copied() == Some("warp_plate") => WarpPlateVariant::ALL
-                    .iter()
-                    .map(|v| v.key().to_owned())
-                    .collect(),
-                "share" => server
-                    .get_all_players()
-                    .into_iter()
-                    .map(|p| p.get_name())
-                    .collect(),
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
-        };
-
-        let lower_prefix = prefix.to_ascii_lowercase();
-        let start = (raw.len() - prefix.len()) as u32;
-        let length = prefix.len() as u32;
-        let values: Vec<CommandSuggestion> = candidates
+                .map(|p| p.get_name())
+                .collect()
+        });
+        let values = candidates
             .into_iter()
-            .filter(|c| c.to_ascii_lowercase().starts_with(&lower_prefix))
+            .filter(|n| matches_suggestion_prefix(n, &req.remaining))
             .map(|value| CommandSuggestion {
                 value,
                 tooltip: None,
             })
             .collect();
-
         CommandSuggestions {
-            start,
-            length,
+            start: req.start,
+            length: req.remaining.len() as u32,
             values,
         }
     }
 }
 
-async fn visible_names_for_sender(runtime: &Arc<Runtime>, sender: &CommandSender) -> Vec<String> {
-    if let Some(player) = sender.as_player() {
-        let is_manager = runtime.is_manager(&player).await;
-        let uuid = Runtime::uuid_of(&player);
-        let name = player.get_name();
-        runtime
-            .service
-            .lock()
-            .map(|s| {
-                s.visible_waystones_for(uuid, &name, is_manager, None, true)
-                    .into_iter()
-                    .map(|w| w.name)
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        runtime
-            .service
-            .lock()
-            .map(|s| s.all_waystones().map(|w| w.name.clone()).collect())
-            .unwrap_or_default()
+fn empty_suggestions(start: u32) -> CommandSuggestions {
+    CommandSuggestions {
+        start,
+        length: 0,
+        values: Vec::new(),
     }
 }
 
-async fn editable_plate_names_for_sender(
-    runtime: &Arc<Runtime>,
-    sender: &CommandSender,
-) -> Vec<String> {
-    if let Some(player) = sender.as_player() {
-        let is_manager = runtime.is_manager(&player).await;
-        let uuid = Runtime::uuid_of(&player);
-        runtime
-            .service
-            .lock()
-            .map(|s| {
-                s.all_warp_plates()
-                    .filter(|p| s.can_edit_plate(p, uuid, is_manager))
-                    .map(|p| p.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        runtime
-            .service
-            .lock()
-            .map(|s| s.all_warp_plates().map(|p| p.name.clone()).collect())
-            .unwrap_or_default()
+// ---------------------------------------------------------------------------
+// Argument parsing & quoting helpers
+// ---------------------------------------------------------------------------
+
+fn arg_string(args: &ConsumedArgs, key: &str) -> Option<String> {
+    match args.get_value(key) {
+        Arg::Simple(s) | Arg::Msg(s) if !s.trim().is_empty() => Some(s),
+        _ => None,
     }
 }
+
+fn arg_int(args: &ConsumedArgs, key: &str) -> Option<i32> {
+    match args.get_value(key) {
+        Arg::Num(Ok(Number::Int32(n))) => Some(n),
+        Arg::Num(Ok(Number::Int64(n))) => i32::try_from(n).ok(),
+        _ => None,
+    }
+}
+
+/// Quotes a string with double quotes when it contains whitespace, quotes, or backslashes
+/// so it parses cleanly as a Brigadier `QuotablePhrase` argument.
+pub(crate) fn quote_if_needed(raw: &str) -> String {
+    if raw
+        .chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '\\')
+    {
+        let escaped = raw.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Removes matching outer double quotes (and unescapes `\"` / `\\`) if present.
+pub(crate) fn strip_outer_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            } else {
+                out.push(c);
+            }
+        }
+        out.trim().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Case-insensitive prefix matcher that lets both `Alp` and `"Alp` match `"Alpha Base"` and `Alpha Base`.
+pub(crate) fn matches_suggestion_prefix(candidate: &str, remaining: &str) -> bool {
+    let rem = remaining.trim_start();
+    if rem.is_empty() {
+        return true;
+    }
+    let cand_lc = candidate.to_ascii_lowercase();
+    let rem_lc = rem.to_ascii_lowercase();
+    if cand_lc.starts_with(&rem_lc) {
+        return true;
+    }
+    let cand_unquoted = cand_lc.strip_prefix('"').unwrap_or(&cand_lc);
+    let rem_unquoted = rem_lc.strip_prefix('"').unwrap_or(&rem_lc);
+    cand_unquoted.starts_with(rem_unquoted)
+}
+
+/// Extracts the `<waystone>` argument from an input line like `/ws share "Alpha Base" remove Al`.
+pub(crate) fn extract_share_target_from_input(input: &str) -> Option<String> {
+    let trimmed = input
+        .trim_start()
+        .strip_prefix('/')
+        .unwrap_or(input.trim_start());
+    // Skip root command token and `share` literal token.
+    let after_root = trimmed.split_once(char::is_whitespace)?.1.trim_start();
+    let (sub, rest) = after_root.split_once(char::is_whitespace)?;
+    if !sub.eq_ignore_ascii_case("share") {
+        return None;
+    }
+    let rest = rest.trim_start();
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(next);
+                    }
+                }
+                '"' => return (!out.trim().is_empty()).then(|| out.trim().to_owned()),
+                other => out.push(other),
+            }
+        }
+        None
+    } else {
+        let token = rest.split_whitespace().next()?;
+        (!token.is_empty()).then(|| token.to_owned())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting, permissions & command execution helpers
+// ---------------------------------------------------------------------------
 
 fn send(sender: &CommandSender, msg: &str) {
     if sender.is_player() {
@@ -269,28 +1381,6 @@ fn strip_legacy_codes(input: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// Splits command input supporting double-quoted multi-word waystone names (e.g. `"Spawn Hub"`).
-fn tokenize(input: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    for ch in input.chars() {
-        match ch {
-            '"' => in_quotes = !in_quotes,
-            c if c.is_whitespace() && !in_quotes => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-            }
-            c => current.push(c),
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
 }
 
 async fn sender_is_manager(runtime: &Arc<Runtime>, sender: &CommandSender) -> bool {
@@ -360,168 +1450,6 @@ async fn require_use_perm(runtime: &Arc<Runtime>, sender: &CommandSender) -> boo
             "&6[SW]&r &cYou do not have permission (requires stonywaystones:use).",
         );
         false
-    }
-}
-
-async fn dispatch(
-    runtime: &Arc<Runtime>,
-    server: &Server,
-    sender: &CommandSender,
-    args: &[String],
-) {
-    let sub = args.first().map(|s| s.to_ascii_lowercase());
-    match sub.as_deref() {
-        None | Some("help" | "?") => {
-            let page = args
-                .get(1)
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(1);
-            send_help(sender, page);
-        }
-        Some("info" | "status") => cmd_info(runtime, sender),
-        Some("menu" | "gui") => {
-            let Some(player) = sender.as_player() else {
-                send(
-                    sender,
-                    "&6[SW]&r &cOnly players can open the Waystones GUI.",
-                );
-                return;
-            };
-            if !runtime.can_command_menu(&player).await {
-                send(
-                    sender,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.menu).",
-                );
-                return;
-            }
-            ui::open_waystone_menu(runtime, &player, None, None, false, false, 1).await;
-        }
-        Some("list") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            let page = args
-                .get(1)
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(1);
-            cmd_list(runtime, sender, page).await;
-        }
-        Some("warp" | "tp") => {
-            let Some(player) = sender.as_player() else {
-                send(sender, "&6[SW]&r &cOnly players can warp.");
-                return;
-            };
-            if !runtime.can_command_warp(&player).await {
-                send(
-                    sender,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:command.warp).",
-                );
-                return;
-            }
-            let target_name = args[1..].join(" ");
-            if target_name.trim().is_empty() {
-                send(sender, "&6[SW]&r &cUsage: &b/ws warp <waystone>");
-                return;
-            }
-            let ident = sender_identity(runtime, sender).await;
-            let target_id = runtime
-                .service
-                .lock()
-                .ok()
-                .and_then(|s| resolve_visible_waystone(&s, &target_name, &ident).map(|w| w.id));
-            let Some(id) = target_id else {
-                send(sender, "&6[SW]&r &cWaystone not found.");
-                return;
-            };
-            if let Err(err) = runtime.start_warp(&player, id, false, false).await {
-                send(
-                    sender,
-                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                );
-            }
-        }
-        Some("give") => cmd_give(runtime, server, sender, &args[1..]).await,
-        Some("place") => cmd_place(runtime, sender, &args[1..]).await,
-        Some("rename") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_rename(runtime, sender, &args[1..]).await;
-        }
-        Some("icon") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_icon(runtime, sender, &args[1..]).await;
-        }
-        Some("visibility" | "vis") => cmd_visibility(runtime, sender, &args[1..]).await,
-        Some("protect") => cmd_protect(runtime, sender, &args[1..]).await,
-        Some("hologram" | "holo") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_hologram(runtime, sender, &args[1..]).await;
-        }
-        Some("share") => cmd_share(runtime, sender, &args[1..]).await,
-        Some("hide") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_hide(runtime, sender, &args[1..], true).await;
-        }
-        Some("unhide") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_hide(runtime, sender, &args[1..], false).await;
-        }
-        Some("forget") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_forget(runtime, sender, &args[1..]).await;
-        }
-        Some("pin") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_pin(runtime, sender, &args[1..]).await;
-        }
-        Some("reorder") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_reorder(runtime, sender, &args[1..]).await;
-        }
-        Some("remove" | "delete") => {
-            if !require_use_perm(runtime, sender).await {
-                return;
-            }
-            cmd_remove(runtime, sender, &args[1..]).await;
-        }
-        Some("rebuild") => {
-            if !sender_is_admin(sender).await {
-                send(
-                    sender,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:admin).",
-                );
-                return;
-            }
-            let (rebuilt_ws, rebuilt_plates, skipped) = runtime.rebuild_all_monuments().await;
-            send(
-                sender,
-                &format!(
-                    "&6[SW]&r &aRebuilt &f{rebuilt_ws}&a Waystone monument(s) and &f{rebuilt_plates}&a Warp Plate(s) &7({skipped} skipped in unloaded worlds)&a."
-                ),
-            );
-        }
-        Some("reload") => cmd_reload(runtime, sender).await,
-        Some(other) => {
-            send(
-                sender,
-                &format!("&6[SW]&r &cUnknown subcommand '{other}'. &7Try: &b/ws help"),
-            );
-        }
     }
 }
 
@@ -711,7 +1639,10 @@ async fn cmd_give(
     runtime: &Arc<Runtime>,
     server: &Server,
     sender: &CommandSender,
-    args: &[String],
+    target_name: &str,
+    item_arg: &str,
+    variant_arg: Option<&str>,
+    amount_arg: Option<&str>,
 ) {
     if !sender_is_manager(runtime, sender).await {
         send(
@@ -720,20 +1651,6 @@ async fn cmd_give(
         );
         return;
     }
-    let Some(target_name) = args.first() else {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws give <player> <waystone|warp_stone|warp_scroll|return_scroll|bound_scroll|warp_plate> [variant] [amount]",
-        );
-        return;
-    };
-    let Some(item_arg) = args.get(1) else {
-        send(
-            sender,
-            "&6[SW]&r &cMissing item type. &7Try: &b/ws give <player> waystone andesite 1",
-        );
-        return;
-    };
     let Some(target) = server.get_player_by_name(target_name) else {
         send(
             sender,
@@ -741,27 +1658,6 @@ async fn cmd_give(
         );
         return;
     };
-
-    let has_variant = matches!(
-        item_arg
-            .trim()
-            .to_ascii_lowercase()
-            .replace('-', "_")
-            .as_str(),
-        "waystone" | "stone" | "warp_plate" | "warpplate"
-    );
-    let (variant_arg, amount_arg) = if has_variant {
-        match args.get(2) {
-            Some(a) if a.parse::<i64>().is_ok() && args.get(3).is_none() => {
-                (None, Some(a.as_str()))
-            }
-            Some(a) => (Some(a.as_str()), args.get(3).map(String::as_str)),
-            None => (None, None),
-        }
-    } else {
-        (None, args.get(2).map(String::as_str))
-    };
-
     let kind = match TravelItemKind::parse_cli(item_arg, variant_arg) {
         Ok(k) => k,
         Err(err) => {
@@ -798,7 +1694,12 @@ async fn cmd_give(
     );
 }
 
-async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_place(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+    name: &str,
+    variant_arg: Option<&str>,
+) {
     if !sender_is_manager(runtime, sender).await {
         send(
             sender,
@@ -810,11 +1711,7 @@ async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
         send(sender, "&6[SW]&r &cOnly players can run /ws place.");
         return;
     };
-    let Some(name) = args.first() else {
-        send(sender, "&6[SW]&r &cUsage: &b/ws place \"<name>\" [variant]");
-        return;
-    };
-    let variant = match args.get(1) {
+    let variant = match variant_arg {
         Some(v) => match v.parse::<WaystoneVariant>() {
             Ok(parsed) => parsed,
             Err(err) => {
@@ -844,7 +1741,7 @@ async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
         .unwrap_or(true);
 
     let req = PlaceCheck {
-        name: Some(name.clone()),
+        name: Some(name.to_owned()),
         variant,
         pos: DimensionPos {
             coord,
@@ -884,22 +1781,14 @@ async fn cmd_place(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
     }
 }
 
-async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
-    if args.len() < 2 {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws rename \"<waystone>\" \"<new-name>\"",
-        );
-        return;
-    }
+async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name: &str, new_name: &str) {
     let ident = sender_identity(runtime, sender).await;
-    let new_name = args[1..].join(" ");
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
-            Some(id) => svc.rename_waystone(id, ident.actor_uuid, ident.is_manager, &new_name),
+        match resolve_visible_waystone(&svc, ws_name, &ident).map(|w| w.id) {
+            Some(id) => svc.rename_waystone(id, ident.actor_uuid, ident.is_manager, new_name),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
     };
@@ -919,16 +1808,14 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
     }
 }
 
-async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
-    let Some(ws_name) = args.first() else {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws icon \"<waystone>\" [item|hand|reset]",
-        );
-        return;
-    };
+async fn cmd_icon(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+    ws_name: &str,
+    mode_arg: Option<&str>,
+) {
     let ident = sender_identity(runtime, sender).await;
-    let mode = args.get(1).map(|s| s.trim().to_ascii_lowercase());
+    let mode = mode_arg.map(|s| s.trim().to_ascii_lowercase());
 
     let icon_key = match mode.as_deref() {
         None | Some("hand") => {
@@ -998,7 +1885,12 @@ async fn cmd_icon(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
     }
 }
 
-async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_visibility(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+    ws_name: &str,
+    vis: Visibility,
+) {
     if let Some(p) = sender.as_player()
         && !runtime.can_edit_visibility(&p).await
     {
@@ -1008,23 +1900,6 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
         );
         return;
     }
-    if args.len() < 2 {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws visibility \"<waystone>\" <discoverable|public|private>",
-        );
-        return;
-    }
-    let vis = match args[1].parse::<Visibility>() {
-        Ok(v) => v,
-        Err(err) => {
-            send(
-                sender,
-                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-            );
-            return;
-        }
-    };
     if vis == Visibility::Public
         && let Some(p) = sender.as_player()
         && !runtime.can_public_visibility(&p).await
@@ -1040,7 +1915,7 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
+        match resolve_visible_waystone(&svc, ws_name, &ident).map(|w| w.id) {
             Some(id) => svc.set_visibility(id, ident.actor_uuid, ident.is_manager, vis),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1064,7 +1939,7 @@ async fn cmd_visibility(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[
     }
 }
 
-async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name: &str, enabled: bool) {
     if let Some(p) = sender.as_player()
         && !runtime.can_edit_protection(&p).await
     {
@@ -1074,30 +1949,12 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
         );
         return;
     }
-    if args.len() < 2 {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws protect \"<waystone>\" <on|off>",
-        );
-        return;
-    }
-    let enabled = match args[1].to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" => true,
-        "off" | "false" | "no" => false,
-        other => {
-            send(
-                sender,
-                &format!("&6[SW]&r &cInvalid value '{other}' (expected on or off)."),
-            );
-            return;
-        }
-    };
     let ident = sender_identity(runtime, sender).await;
     let res = {
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| w.id) {
+        match resolve_visible_waystone(&svc, ws_name, &ident).map(|w| w.id) {
             Some(id) => svc.set_protected(id, ident.actor_uuid, ident.is_manager, enabled),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1118,25 +1975,7 @@ async fn cmd_protect(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
     }
 }
 
-async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
-    if args.len() < 2 {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws hologram \"<name>\" <on|off>",
-        );
-        return;
-    }
-    let show = match args[1].to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" | "show" => true,
-        "off" | "false" | "no" | "hide" => false,
-        other => {
-            send(
-                sender,
-                &format!("&6[SW]&r &cInvalid value '{other}' (expected on or off)."),
-            );
-            return;
-        }
-    };
+async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, show: bool) {
     let ident = sender_identity(runtime, sender).await;
     enum HoloTarget {
         Waystone(stonywaystones_core::Waystone),
@@ -1146,10 +1985,10 @@ async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[St
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        if let Some(ws) = resolve_visible_waystone(&svc, &args[0], &ident) {
+        if let Some(ws) = resolve_visible_waystone(&svc, name, &ident) {
             svc.set_show_hologram(ws.id, ident.actor_uuid, ident.is_manager, show)
                 .map(HoloTarget::Waystone)
-        } else if let Some(plate) = svc.warp_plate_by_name(&args[0]).cloned() {
+        } else if let Some(plate) = svc.warp_plate_by_name(name).cloned() {
             svc.set_warp_plate_show_hologram(plate.id, ident.actor_uuid, ident.is_manager, show)
                 .map(HoloTarget::Plate)
         } else {
@@ -1187,7 +2026,7 @@ async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[St
     }
 }
 
-async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_share_list(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name: &str) {
     if let Some(p) = sender.as_player()
         && !runtime.can_edit_share(&p).await
     {
@@ -1197,103 +2036,97 @@ async fn cmd_share(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Strin
         );
         return;
     }
-    if args.len() < 2 {
+    let ident = sender_identity(runtime, sender).await;
+    let Ok(svc) = runtime.service.lock() else {
+        return;
+    };
+    let Some(ws) = resolve_visible_waystone(&svc, ws_name, &ident) else {
+        send(sender, "&6[SW]&r &cWaystone not found.");
+        return;
+    };
+    if let Some(actor) = ident.actor_uuid
+        && !svc.can_edit(&ws, actor, ident.is_manager)
+    {
         send(
             sender,
-            "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" <add|remove|list> [player]",
+            "&6[SW]&r &cOnly the waystone owner or a manager can view its share list.",
+        );
+        return;
+    }
+    let list = if ws.shared_with.is_empty() {
+        "(none)".to_owned()
+    } else {
+        ws.shared_with.join(", ")
+    };
+    send(
+        sender,
+        &format!("&6[SW]&r &eShared with ({}): &f{list}", ws.name),
+    );
+}
+
+async fn cmd_share_mut(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+    ws_name: &str,
+    target: &str,
+    add: bool,
+) {
+    if let Some(p) = sender.as_player()
+        && !runtime.can_edit_share(&p).await
+    {
+        send(
+            sender,
+            "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
         );
         return;
     }
     let ident = sender_identity(runtime, sender).await;
-    let action = args[1].to_ascii_lowercase();
     let Ok(mut svc) = runtime.service.lock() else {
         return;
     };
-    let Some(ws) = resolve_visible_waystone(&svc, &args[0], &ident) else {
+    let Some(ws) = resolve_visible_waystone(&svc, ws_name, &ident) else {
         send(sender, "&6[SW]&r &cWaystone not found.");
         return;
     };
-    match action.as_str() {
-        "list" => {
-            if let Some(actor) = ident.actor_uuid
-                && !svc.can_edit(&ws, actor, ident.is_manager)
-            {
-                send(
-                    sender,
-                    "&6[SW]&r &cOnly the waystone owner or a manager can view its share list.",
-                );
-                return;
-            }
-            let list = if ws.shared_with.is_empty() {
-                "(none)".to_owned()
-            } else {
-                ws.shared_with.join(", ")
-            };
-            send(
+    if add {
+        match svc.share_add(ws.id, ident.actor_uuid, ident.is_manager, target) {
+            Ok(true) => send(
                 sender,
-                &format!("&6[SW]&r &eShared with ({}): &f{list}", ws.name),
-            );
+                &format!("&6[SW]&r &aShared &f{}&a with &f{target}&a.", ws.name),
+            ),
+            Ok(false) => send(
+                sender,
+                &format!("&6[SW]&r &7{target} already has access to {}.", ws.name),
+            ),
+            Err(err) => send(
+                sender,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            ),
         }
-        "add" => {
-            let Some(target) = args.get(2) else {
-                send(
-                    sender,
-                    "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" add <player>",
-                );
-                return;
-            };
-            match svc.share_add(ws.id, ident.actor_uuid, ident.is_manager, target) {
-                Ok(true) => send(
-                    sender,
-                    &format!("&6[SW]&r &aShared &f{}&a with &f{target}&a.", ws.name),
-                ),
-                Ok(false) => send(
-                    sender,
-                    &format!("&6[SW]&r &7{target} already has access to {}.", ws.name),
-                ),
-                Err(err) => send(
-                    sender,
-                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                ),
-            }
+    } else {
+        match svc.share_remove(ws.id, ident.actor_uuid, ident.is_manager, target) {
+            Ok(true) => send(
+                sender,
+                &format!("&6[SW]&r &eRemoved &f{target}&e from &f{}&e.", ws.name),
+            ),
+            Ok(false) => send(
+                sender,
+                &format!("&6[SW]&r &7{target} was not in {}'s share list.", ws.name),
+            ),
+            Err(err) => send(
+                sender,
+                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+            ),
         }
-        "remove" => {
-            let Some(target) = args.get(2) else {
-                send(
-                    sender,
-                    "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" remove <player>",
-                );
-                return;
-            };
-            match svc.share_remove(ws.id, ident.actor_uuid, ident.is_manager, target) {
-                Ok(true) => send(
-                    sender,
-                    &format!("&6[SW]&r &eRemoved &f{target}&e from &f{}&e.", ws.name),
-                ),
-                Ok(false) => send(
-                    sender,
-                    &format!("&6[SW]&r &7{target} was not in {}'s share list.", ws.name),
-                ),
-                Err(err) => send(
-                    sender,
-                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                ),
-            }
-        }
-        _ => send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws share \"<waystone>\" <add|remove|list> [player]",
-        ),
     }
 }
 
-async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String], hidden: bool) {
+async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, hidden: bool) {
     let Some(player) = sender.as_player() else {
         send(sender, "&6[SW]&r &cOnly players can hide/unhide waystones.");
         return;
     };
-    let name = args.join(" ");
-    if name.trim().is_empty() {
+    if name.is_empty() {
         let verb = if hidden { "hide" } else { "unhide" };
         send(
             sender,
@@ -1308,7 +2141,7 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
+        match resolve_visible_waystone(&svc, name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc.set_hidden(uuid, &pname, id, hidden).map(|()| clean),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1328,13 +2161,12 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String
     }
 }
 
-async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     let Some(player) = sender.as_player() else {
         send(sender, "&6[SW]&r &cOnly players can forget waystones.");
         return;
     };
-    let name = args.join(" ");
-    if name.trim().is_empty() {
+    if name.is_empty() {
         send(sender, "&6[SW]&r &cUsage: &b/ws forget <waystone>");
         return;
     }
@@ -1344,7 +2176,7 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
+        match resolve_visible_waystone(&svc, name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc
                 .forget_waystone(uuid, id)
                 .map(|removed| (removed, clean)),
@@ -1364,13 +2196,12 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
     }
 }
 
-async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     let Some(player) = sender.as_player() else {
         send(sender, "&6[SW]&r &cOnly players can pin waystones.");
         return;
     };
-    let name = args.join(" ");
-    if name.trim().is_empty() {
+    if name.is_empty() {
         send(sender, "&6[SW]&r &cUsage: &b/ws pin <waystone>");
         return;
     }
@@ -1381,7 +2212,7 @@ async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &name, &ident).map(|w| (w.id, w.name)) {
+        match resolve_visible_waystone(&svc, name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc.toggle_pin(uuid, &pname, id).map(|p| (p, clean)),
             None => Err(stonywaystones_core::Error::WaystoneNotFound),
         }
@@ -1399,32 +2230,18 @@ async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]
     }
 }
 
-async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
+async fn cmd_reorder(
+    runtime: &Arc<Runtime>,
+    sender: &CommandSender,
+    name: &str,
+    action: ReorderAction,
+) {
     let Some(player) = sender.as_player() else {
         send(
             sender,
             "&6[SW]&r &cOnly players can reorder their waystone list.",
         );
         return;
-    };
-    if args.len() < 2 {
-        send(
-            sender,
-            "&6[SW]&r &cUsage: &b/ws reorder \"<waystone>\" <up|down|top>",
-        );
-        return;
-    }
-    let action = match args[1].to_ascii_lowercase().as_str() {
-        "up" => ReorderAction::Up,
-        "down" => ReorderAction::Down,
-        "top" => ReorderAction::Top,
-        other => {
-            send(
-                sender,
-                &format!("&6[SW]&r &cInvalid direction '{other}' (expected up, down, or top)."),
-            );
-            return;
-        }
     };
     let ident = sender_identity(runtime, sender).await;
     let uuid = Runtime::uuid_of(&player);
@@ -1434,7 +2251,7 @@ async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &args[0], &ident).map(|w| (w.id, w.name)) {
+        match resolve_visible_waystone(&svc, name, &ident).map(|w| (w.id, w.name)) {
             Some((id, clean)) => svc
                 .reorder_waystone(uuid, &pname, is_manager, id, action)
                 .map(|()| clean),
@@ -1453,9 +2270,8 @@ async fn cmd_reorder(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Str
     }
 }
 
-async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[String]) {
-    let name = args.join(" ");
-    if name.trim().is_empty() {
+async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
+    if name.is_empty() {
         send(sender, "&6[SW]&r &cUsage: &b/ws remove <waystone>");
         return;
     }
@@ -1464,7 +2280,7 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, args: &[Stri
         let Ok(mut svc) = runtime.service.lock() else {
             return;
         };
-        match resolve_visible_waystone(&svc, &name, &ident).map(|w| w.id) {
+        match resolve_visible_waystone(&svc, name, &ident).map(|w| w.id) {
             Some(id) => {
                 let plates = svc.warp_plates_targeting(id);
                 let r = svc.remove_waystone_by_command(id, ident.actor_uuid, ident.is_manager);
@@ -1527,4 +2343,62 @@ async fn cmd_reload(runtime: &Arc<Runtime>, sender: &CommandSender) {
             "&6[SW]&r &aReloaded config.toml and synced &f{rebuilt_ws}&a Waystone nameplate(s) and &f{rebuilt_plates}&a Warp Plate nameplate(s)."
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        extract_share_target_from_input, matches_suggestion_prefix, quote_if_needed,
+        strip_outer_quotes,
+    };
+
+    #[test]
+    fn quotes_and_strips_names_cleanly() {
+        assert_eq!(quote_if_needed("Spawn"), "Spawn");
+        assert_eq!(quote_if_needed("Alpha Base"), "\"Alpha Base\"");
+        assert_eq!(quote_if_needed("Bob's \"Den\""), "\"Bob's \\\"Den\\\"\"");
+
+        assert_eq!(strip_outer_quotes("Spawn"), "Spawn");
+        assert_eq!(strip_outer_quotes("\"Alpha Base\""), "Alpha Base");
+        assert_eq!(
+            strip_outer_quotes("  \"Bob's \\\"Den\\\"\"  "),
+            "Bob's \"Den\""
+        );
+        assert_eq!(strip_outer_quotes("\"\""), "");
+    }
+
+    #[test]
+    fn suggestion_prefix_matches_quoted_and_unquoted_inputs() {
+        assert!(matches_suggestion_prefix("\"Alpha Base\"", ""));
+        assert!(matches_suggestion_prefix("\"Alpha Base\"", "alp"));
+        assert!(matches_suggestion_prefix("\"Alpha Base\"", "\"alp"));
+        assert!(matches_suggestion_prefix("Alpha Base", "\"alp"));
+        assert!(matches_suggestion_prefix("Alpha Base", "ALP"));
+        assert!(!matches_suggestion_prefix("\"Alpha Base\"", "beta"));
+        assert!(!matches_suggestion_prefix("Spawn", "\"alp"));
+    }
+
+    #[test]
+    fn extracts_share_target_from_quoted_and_unquoted_command_lines() {
+        assert_eq!(
+            extract_share_target_from_input("/ws share \"Alpha Base\" remove Al"),
+            Some("Alpha Base".to_owned())
+        );
+        assert_eq!(
+            extract_share_target_from_input("waystones share Citadel remove "),
+            Some("Citadel".to_owned())
+        );
+        assert_eq!(
+            extract_share_target_from_input("/stonywaystones share \"Bob's \\\"Den\\\"\" remove"),
+            Some("Bob's \"Den\"".to_owned())
+        );
+        assert_eq!(
+            extract_share_target_from_input("/ws warp \"Alpha Base\""),
+            None
+        );
+        assert_eq!(
+            extract_share_target_from_input("/ws share \"Unterminated"),
+            None
+        );
+    }
 }

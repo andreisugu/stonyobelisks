@@ -177,7 +177,13 @@ printf 'ws remove NonExistentStone\n' >&3
 wait_for_log "Waystone not found\." 10
 
 printf 'ws unknowncmd\n' >&3
-wait_for_log "Unknown subcommand 'unknowncmd'" 10
+wait_for_log "Incorrect argument for command" 10
+
+printf 'waystones info\n' >&3
+wait_for_log "StonyWaystones Info" 10
+
+printf 'stonywaystones help 1\n' >&3
+wait_for_log "StonyWaystones Help \(Page 1/2\)" 10
 
 # Verify auto-generated config.toml exists and is non-empty
 CFG_FILE="$SRV_DIR/plugins/data/stonywaystones/config.toml"

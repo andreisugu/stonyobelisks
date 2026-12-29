@@ -110,8 +110,10 @@ impl Plugin for StonyWaystonesPlugin {
         register_permissions(&context, &boot_policy)?;
         items::register_recipes(&context.get_recipe_manager(), &recipes_cfg).await;
 
-        let cmd = commands::build(runtime.clone());
-        context.register_command(cmd, USE_PERM.to_owned()).await;
+        for name in COMMAND_NAMES {
+            let cmd = commands::build_for_root(runtime.clone(), name);
+            context.register_command(cmd, USE_PERM.to_owned()).await;
+        }
 
         // Blocking handlers (may cancel or mutate events)
         context.register_event_handler::<pumpkin_plugin_api::events::BlockPlaceEvent, _>(
