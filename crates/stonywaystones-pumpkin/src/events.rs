@@ -1,22 +1,28 @@
 //! Pumpkin event handlers for placement, protection, explosions, travel items, GUIs, Forms, and Warp Plates.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pumpkin_plugin_api::common::{GameMode, Hand, Position};
 use pumpkin_plugin_api::events::{
-    BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent,
+    BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent, CraftItemEvent,
     EntityDamageEvent, EntityExplodeEvent, EventHandler, EventRef, InventoryClickEvent,
-    InventoryCloseEvent, PlayerChatEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerMoveEvent,
+    InventoryCloseEvent, InventoryOpenEvent, PlayerChatEvent, PlayerInteractEvent, PlayerJoinEvent,
+    PlayerLeaveEvent, PlayerMoveEvent,
 };
 use pumpkin_plugin_api::events_wit::InteractAction;
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::{Server, scheduler};
+use stonywaystones_core::recipes::{
+    compute_missing_items, is_candidate_output, match_crafted_recipe, qualify_item_id,
+};
 use stonywaystones_core::{BlockCoord, DimensionPos, PlaceCheck, TravelItemKind};
 use uuid::Uuid;
 
 use crate::items;
 use crate::monument;
-use crate::runtime::{ChatPromptAction, Runtime};
+use crate::runtime::{ChatPromptAction, CraftingSession, Runtime};
 use crate::ui;
 use crate::{PLACE_PERM, USE_PERM};
 
@@ -777,6 +783,278 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
     }
 }
 
+/// Snapshot of plain (untagged) items in a player's main inventory + cursor.
+async fn snapshot_plain_inventory(
+    player: &Player,
+) -> (HashMap<String, u32>, Vec<u32>, u32, String) {
+    let inv = player.get_inventory();
+    let generic = inv.as_inventory();
+    let all = generic.get_all_items();
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut slot_counts: Vec<u32> = Vec::with_capacity(all.len());
+    for entry in all {
+        if let Some(stack) = entry {
+            if items::identify_item(&stack).await.is_none() {
+                let id = qualify_item_id(&stack.get_registry_key().await);
+                let c = u32::from(stack.get_count().await);
+                *counts.entry(id).or_insert(0) += c;
+                slot_counts.push(c);
+            } else {
+                slot_counts.push(0);
+            }
+        } else {
+            slot_counts.push(0);
+        }
+    }
+    let (cursor_plain, cursor_id) = match inv.get_cursor_item() {
+        Some(stack) if items::identify_item(&stack).await.is_none() => {
+            let id = qualify_item_id(&stack.get_registry_key().await);
+            let c = u32::from(stack.get_count().await);
+            *counts.entry(id.clone()).or_insert(0) += c;
+            (c, id)
+        }
+        _ => (0, String::new()),
+    };
+    (counts, slot_counts, cursor_plain, cursor_id)
+}
+
+/// Captures a baseline inventory snapshot whenever a player opens a Crafting Table so
+/// freshly crafted StonyWaystones outputs can have their stripped components restored.
+pub struct OnInventoryOpen {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<InventoryOpenEvent> for OnInventoryOpen {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryOpenEvent>) {
+        let Ok(ev) = event.get() else { return };
+        if ev.window_type != Some(Screen::Crafting) {
+            return;
+        }
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let (baseline_plain, _, _, _) = snapshot_plain_inventory(&ev.player).await;
+        if let Ok(mut map) = self.runtime.crafting_sessions.lock() {
+            map.insert(player_uuid, CraftingSession { baseline_plain });
+        }
+    }
+}
+
+/// Restores custom name, lore, enchantment glint, and PDC tags on freshly crafted
+/// StonyWaystones items (PumpkinMC `0.3.1+26.4.1-26.70` strips `DataComponent`s from
+/// `OwnedRecipeResult`).
+pub struct OnCraftItem {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<CraftItemEvent> for OnCraftItem {
+    async fn handle(&self, _server: Server, event: EventRef<'_, CraftItemEvent>) {
+        let Ok(ev) = event.get() else { return };
+        if ev.cancelled || !is_candidate_output(&ev.recipe_id) {
+            return;
+        }
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let baseline = {
+            let Ok(map) = self.runtime.crafting_sessions.lock() else {
+                return;
+            };
+            map.get(&player_uuid).map(|s| s.baseline_plain.clone())
+        };
+        let Some(baseline) = baseline else {
+            return;
+        };
+
+        let (now_counts, _, before_cursor_count, before_cursor_id) =
+            snapshot_plain_inventory(&ev.player).await;
+        let missing = compute_missing_items(&baseline, &now_counts);
+        let recipes_cfg = {
+            let Ok(svc) = self.runtime.service.lock() else {
+                return;
+            };
+            svc.config().recipes.clone()
+        };
+        let Some(spec) = match_crafted_recipe(&ev.recipe_id, &missing, &recipes_cfg) else {
+            return;
+        };
+
+        let out_id = spec.base_item_id;
+        let before_total = now_counts.get(out_id).copied().unwrap_or(0);
+        let before_cursor_out = if before_cursor_id == out_id {
+            before_cursor_count
+        } else {
+            0
+        };
+        let inv = ev.player.get_inventory();
+        let generic = inv.as_inventory();
+        let mut before_slots = Vec::with_capacity(36);
+        for slot in generic.get_all_items() {
+            if let Some(stack) = slot
+                && items::identify_item(&stack).await.is_none()
+                && qualify_item_id(&stack.get_registry_key().await) == out_id
+            {
+                before_slots.push(u32::from(stack.get_count().await));
+            } else {
+                before_slots.push(0);
+            }
+        }
+
+        let rt = self.runtime.clone();
+        let wit_id = monument::to_wit_uuid(player_uuid);
+        scheduler::schedule_delayed_task(1, move |server| async move {
+            let Some(p) = server.get_player_by_uuid(wit_id) else {
+                return;
+            };
+            let inv = p.get_inventory();
+            let generic = inv.as_inventory();
+            let mut after_total = 0u32;
+            let mut increased_slots: Vec<(u32, u32, u32)> = Vec::new();
+            let mut all_plain_slots: Vec<(u32, u32)> = Vec::new();
+
+            for (idx, entry) in generic.get_all_items().into_iter().enumerate() {
+                let Some(stack) = entry else { continue };
+                if items::identify_item(&stack).await.is_some() {
+                    continue;
+                }
+                if qualify_item_id(&stack.get_registry_key().await) != out_id {
+                    continue;
+                }
+                let c = u32::from(stack.get_count().await);
+                after_total += c;
+                all_plain_slots.push((idx as u32, c));
+                let prev = before_slots.get(idx).copied().unwrap_or(0);
+                if c > prev {
+                    increased_slots.push((idx as u32, c, c - prev));
+                }
+            }
+
+            let after_cursor_out = match inv.get_cursor_item() {
+                Some(ref stack)
+                    if items::identify_item(stack).await.is_none()
+                        && qualify_item_id(&stack.get_registry_key().await) == out_id =>
+                {
+                    u32::from(stack.get_count().await)
+                }
+                _ => 0,
+            };
+            after_total += after_cursor_out;
+
+            if after_total <= before_total {
+                return;
+            }
+            let gained = after_total - before_total;
+            let yield_u32 = u32::from(spec.yield_count.max(1));
+            let crafts = (gained / yield_u32).max(1);
+            let mut remaining = gained;
+
+            // Prefer replacing directly on the cursor (normal left-click craft).
+            let cursor_gained = after_cursor_out.saturating_sub(before_cursor_out);
+            if cursor_gained > 0 {
+                let take = cursor_gained.min(remaining);
+                if take == after_cursor_out {
+                    let mut left = take;
+                    let max_stack = match spec.kind {
+                        TravelItemKind::WarpScroll
+                        | TravelItemKind::ReturnScroll
+                        | TravelItemKind::BoundScroll => 64u32,
+                        TravelItemKind::WarpStone => 1u32,
+                        _ => 64u32,
+                    };
+                    let first = left.min(max_stack);
+                    left -= first;
+                    inv.set_cursor_item(Some(items::build_item(spec.kind, first as u8).await))
+                        .await;
+                    while left > 0 {
+                        let chunk = left.min(max_stack);
+                        left -= chunk;
+                        let _ = inv
+                            .give_item(items::build_item(spec.kind, chunk as u8).await, true)
+                            .await;
+                    }
+                } else {
+                    if let Some(cur) = inv.get_cursor_item() {
+                        let new_c = after_cursor_out - take;
+                        if new_c == 0 {
+                            inv.set_cursor_item(None).await;
+                        } else {
+                            cur.set_count(new_c as u8).await;
+                            inv.set_cursor_item(Some(cur)).await;
+                        }
+                    }
+                    let mut left = take;
+                    while left > 0 {
+                        let chunk = left.min(64);
+                        left -= chunk;
+                        let _ = inv
+                            .give_item(items::build_item(spec.kind, chunk as u8).await, true)
+                            .await;
+                    }
+                }
+                remaining -= take;
+            }
+
+            // Remove any shift-clicked/merged plain outputs from main inventory.
+            for (slot_idx, cur_c, inc) in increased_slots {
+                if remaining == 0 {
+                    break;
+                }
+                let take = inc.min(remaining);
+                if take >= cur_c {
+                    generic.set_item(slot_idx, None).await;
+                } else {
+                    let new_stack = pumpkin_plugin_api::item_stack::ItemStack::new(
+                        out_id,
+                        (cur_c - take) as u8,
+                    );
+                    generic.set_item(slot_idx, Some(new_stack)).await;
+                }
+                remaining -= take;
+            }
+            if remaining > 0 {
+                for (slot_idx, cur_c) in all_plain_slots {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let take = cur_c.min(remaining);
+                    if take >= cur_c {
+                        generic.set_item(slot_idx, None).await;
+                    } else {
+                        let new_stack = pumpkin_plugin_api::item_stack::ItemStack::new(
+                            out_id,
+                            (cur_c - take) as u8,
+                        );
+                        generic.set_item(slot_idx, Some(new_stack)).await;
+                    }
+                    remaining -= take;
+                }
+            }
+
+            let give_main = gained.saturating_sub(cursor_gained.min(gained));
+            let mut left = give_main;
+            while left > 0 {
+                let chunk = left.min(64);
+                left -= chunk;
+                let _ = inv
+                    .give_item(items::build_item(spec.kind, chunk as u8).await, true)
+                    .await;
+            }
+            inv.sync();
+
+            // Deduct consumed ingredients from baseline so subsequent crafts in the same
+            // open Crafting Table continue matching accurately.
+            if let Ok(mut map) = rt.crafting_sessions.lock()
+                && let Some(session) = map.get_mut(&player_uuid)
+            {
+                for (ing_id, per_craft) in &spec.ingredients {
+                    let total_used = per_craft.saturating_mul(crafts);
+                    if let Some(entry) = session.baseline_plain.get_mut(*ing_id) {
+                        *entry = entry.saturating_sub(total_used);
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// Cleans up Chest GUI session state when the player closes the screen.
 pub struct OnInventoryClose {
     /// Shared runtime.
@@ -787,6 +1065,9 @@ impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
         let Ok(ev) = event.get() else { return };
         let player_uuid = Runtime::uuid_of(&ev.player);
+        if let Ok(mut crafting) = self.runtime.crafting_sessions.lock() {
+            crafting.remove(&player_uuid);
+        }
         // Do not wipe the session if `open_java_chest_gui` is actively replacing the screen in place.
         if self
             .runtime

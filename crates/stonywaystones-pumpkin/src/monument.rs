@@ -181,10 +181,33 @@ pub async fn sync_nameplate(world: &World, ws: &Waystone, enabled: bool) -> Opti
         let base_display = text_display.get_display();
         base_display.set_billboard(BillboardMode::Center);
         base_display.set_view_range(0.5);
+        // Fullbright packed light `(block << 4) | (sky << 20)` so nameplates stay crisp in The Nether and caves.
+        base_display.set_brightness((15 << 4) | (15 << 20));
     } else {
         warn!(waystone = %ws.name, "spawned TextDisplay did not cast to TextDisplayEntity");
     }
     Some(from_wit_uuid(entity.get_uuid()))
+}
+
+/// Ensures the destination chunk and all adjacent neighbor chunks needed by
+/// `safe_landing_position` are loaded from disk before inspecting block states.
+pub async fn ensure_landing_chunks_loaded(world: &World, ws: &Waystone) {
+    let base = &ws.pos.coord;
+    let mut chunks: Vec<(i32, i32)> = Vec::with_capacity(4);
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            let cx = (base.x + dx).div_euclid(16);
+            let cz = (base.z + dz).div_euclid(16);
+            if !chunks.contains(&(cx, cz)) {
+                chunks.push((cx, cz));
+            }
+        }
+    }
+    for (cx, cz) in chunks {
+        if !world.is_chunk_loaded(cx, cz) {
+            let _ = world.load_chunk(cx, cz, true).await;
+        }
+    }
 }
 
 /// Finds a safe standing landing position adjacent to (or directly atop) a destination Waystone.

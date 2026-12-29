@@ -129,6 +129,20 @@ impl Plugin for StonyWaystonesPlugin {
             EventPriority::Normal,
             true,
         );
+        context.register_event_handler::<pumpkin_plugin_api::events::InventoryOpenEvent, _>(
+            events::OnInventoryOpen {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Normal,
+            false,
+        );
+        context.register_event_handler::<pumpkin_plugin_api::events::CraftItemEvent, _>(
+            events::OnCraftItem {
+                runtime: runtime.clone(),
+            },
+            EventPriority::High,
+            true,
+        );
         context.register_event_handler::<pumpkin_plugin_api::events::InventoryClickEvent, _>(
             events::OnInventoryClick {
                 runtime: runtime.clone(),

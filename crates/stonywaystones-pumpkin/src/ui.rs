@@ -294,6 +294,7 @@ pub async fn open_java_chest_gui(
     }
 
     player.open_gui(gui).await;
+    player.get_inventory().set_cursor_item(None).await;
 
     if let Ok(mut guis) = runtime.guis.lock() {
         guis.insert(player_uuid, new_session);
@@ -392,6 +393,7 @@ pub async fn handle_gui_click(
                     session.page,
                 )
                 .await;
+                player.get_inventory().set_cursor_item(None).await;
             }
             return true;
         }

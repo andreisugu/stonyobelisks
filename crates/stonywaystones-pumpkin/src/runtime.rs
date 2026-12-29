@@ -109,6 +109,14 @@ pub struct PendingWarmup {
     pub item_waives_xp: bool,
 }
 
+/// Snapshot of plain (untagged) inventory counts captured when opening a Crafting Table,
+/// used to restore custom components/PDC dropped by Pumpkin's `OwnedRecipeResult`.
+#[derive(Debug, Clone, Default)]
+pub struct CraftingSession {
+    /// Counts of plain (non-StonyWaystones) items in the player's 36 main slots + cursor.
+    pub baseline_plain: HashMap<String, u32>,
+}
+
 /// Shared runtime state held inside `Arc<Runtime>`.
 pub struct Runtime {
     /// Pumpkin server handle.
@@ -125,6 +133,8 @@ pub struct Runtime {
     pub bedrock_forms: Mutex<HashMap<u32, BedrockSession>>,
     /// Pending Java chat-input prompts keyed by player UUID.
     pub chat_prompts: Mutex<HashMap<Uuid, ChatPrompt>>,
+    /// Active Crafting Table snapshots keyed by player UUID.
+    pub crafting_sessions: Mutex<HashMap<Uuid, CraftingSession>>,
     /// Last combat damage timestamp (epoch secs) keyed by player UUID.
     pub combat_tags: Mutex<HashMap<Uuid, i64>>,
     /// Last Warp Plate trigger timestamp (epoch secs) keyed by player UUID.
@@ -148,6 +158,7 @@ impl Runtime {
             opening_gui: Mutex::new(HashSet::new()),
             bedrock_forms: Mutex::new(HashMap::new()),
             chat_prompts: Mutex::new(HashMap::new()),
+            crafting_sessions: Mutex::new(HashMap::new()),
             combat_tags: Mutex::new(HashMap::new()),
             plate_cooldowns: Mutex::new(HashMap::new()),
             bind_debounce_ms: Mutex::new(HashMap::new()),
@@ -281,6 +292,9 @@ impl Runtime {
         }
         if let Ok(mut p) = self.chat_prompts.lock() {
             p.remove(&player_uuid);
+        }
+        if let Ok(mut c) = self.crafting_sessions.lock() {
+            c.remove(&player_uuid);
         }
         if let Ok(mut w) = self.warmups.lock() {
             w.remove(&player_uuid);
@@ -439,6 +453,7 @@ impl Runtime {
                 ))
             })?;
 
+        monument::ensure_landing_chunks_loaded(&dest_world, &target_ws).await;
         let landing = monument::safe_landing_position(&dest_world, &target_ws);
 
         monument::play_warp_fx(player, origin_pos);

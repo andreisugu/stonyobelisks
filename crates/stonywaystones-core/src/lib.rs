@@ -6,6 +6,7 @@
 pub mod config;
 pub mod error;
 pub mod model;
+pub mod recipes;
 pub mod service;
 pub mod storage;
 
