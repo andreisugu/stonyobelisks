@@ -40,13 +40,15 @@ pub fn qualify_item_id(id: &str) -> String {
 /// StonyWaystones recipe.
 #[must_use]
 pub fn is_candidate_output(output_item_id: &str) -> bool {
+    let out = qualify_item_id(output_item_id);
     matches!(
-        qualify_item_id(output_item_id).as_str(),
-        "minecraft:lodestone"
-            | "minecraft:amethyst_shard"
+        out.as_str(),
+        "minecraft:amethyst_shard"
             | "minecraft:paper"
             | "minecraft:polished_blackstone_pressure_plate"
-    )
+    ) || WaystoneVariant::ALL
+        .iter()
+        .any(|v| v.item_material() == out)
 }
 
 fn has_all(missing: &HashMap<String, u32>, reqs: &[(&str, u32)]) -> bool {
@@ -84,22 +86,27 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        "minecraft:lodestone" if cfg.enable_waystone_recipes => {
-            for variant in WaystoneVariant::ALL {
-                let reqs = [
-                    ("minecraft:amethyst_shard", 1),
-                    ("minecraft:ender_eye", 2),
-                    ("minecraft:lodestone", 1),
-                    (variant.craft_ingredient(), 3),
-                ];
-                if has_all(missing_from_inventory, &reqs) {
-                    return Some(CraftedRecipeSpec {
-                        kind: TravelItemKind::Waystone(variant),
-                        base_item_id: "minecraft:lodestone",
-                        yield_count: 1,
-                        ingredients: reqs.to_vec(),
-                    });
-                }
+        out if cfg.enable_waystone_recipes
+            && WaystoneVariant::ALL
+                .iter()
+                .any(|v| v.item_material() == out) =>
+        {
+            let variant = WaystoneVariant::ALL
+                .into_iter()
+                .find(|v| v.item_material() == out)?;
+            let reqs = [
+                ("minecraft:amethyst_shard", 1),
+                ("minecraft:ender_eye", 2),
+                ("minecraft:lodestone", 1),
+                (variant.craft_ingredient(), 3),
+            ];
+            if has_all(missing_from_inventory, &reqs) {
+                return Some(CraftedRecipeSpec {
+                    kind: TravelItemKind::Waystone(variant),
+                    base_item_id: variant.item_material(),
+                    yield_count: 1,
+                    ingredients: reqs.to_vec(),
+                });
             }
             None
         }
@@ -198,16 +205,26 @@ mod tests {
     fn matches_all_12_waystone_variants() {
         let cfg = RecipesConfig::default();
         for variant in WaystoneVariant::ALL {
+            assert!(
+                is_candidate_output(variant.item_material()),
+                "missing candidate output for {variant:?}: {}",
+                variant.item_material()
+            );
             let missing = delta(&[
                 ("minecraft:amethyst_shard", 1),
                 ("minecraft:ender_eye", 2),
                 ("minecraft:lodestone", 1),
                 (variant.craft_ingredient(), 3),
             ]);
-            let spec = match_crafted_recipe("lodestone", &missing, &cfg)
-                .expect("variant recipe should match");
+            let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
+                .unwrap_or_else(|| panic!("variant recipe should match for {variant:?}"));
             assert_eq!(spec.kind, TravelItemKind::Waystone(variant));
+            assert_eq!(spec.base_item_id, variant.item_material());
             assert_eq!(spec.yield_count, 1);
+            // Wrong output item ID must never match another variant.
+            if variant != WaystoneVariant::Andesite {
+                assert!(match_crafted_recipe("lodestone", &missing, &cfg).is_none());
+            }
         }
     }
 
@@ -298,6 +315,42 @@ mod tests {
             )
             .is_none()
         );
+        // Vanilla chiseled_stone_bricks (2x stone_brick_slab)
+        assert!(
+            match_crafted_recipe(
+                "chiseled_stone_bricks",
+                &delta(&[("minecraft:stone_brick_slab", 2)]),
+                &cfg
+            )
+            .is_none()
+        );
+        // Vanilla mossy_stone_bricks (stone_bricks + vine / moss_block)
+        assert!(
+            match_crafted_recipe(
+                "mossy_stone_bricks",
+                &delta(&[("minecraft:stone_bricks", 1), ("minecraft:vine", 1)]),
+                &cfg
+            )
+            .is_none()
+        );
+        // Vanilla dark_prismarine (8x prismarine_shard + ink_sac)
+        assert!(
+            match_crafted_recipe(
+                "dark_prismarine",
+                &delta(&[("minecraft:prismarine_shard", 8), ("minecraft:ink_sac", 1)]),
+                &cfg
+            )
+            .is_none()
+        );
+        // Vanilla waxed_chiseled_copper (2x waxed_cut_copper_slab)
+        assert!(
+            match_crafted_recipe(
+                "waxed_chiseled_copper",
+                &delta(&[("minecraft:waxed_cut_copper_slab", 2)]),
+                &cfg
+            )
+            .is_none()
+        );
         // Vanilla paper
         assert!(
             match_crafted_recipe("paper", &delta(&[("minecraft:sugar_cane", 3)]), &cfg).is_none()
@@ -330,6 +383,19 @@ mod tests {
                     ("minecraft:ender_eye", 2),
                     ("minecraft:lodestone", 1),
                     ("minecraft:andesite", 3),
+                ]),
+                &cfg
+            )
+            .is_none()
+        );
+        assert!(
+            match_crafted_recipe(
+                "chiseled_stone_bricks",
+                &delta(&[
+                    ("minecraft:amethyst_shard", 1),
+                    ("minecraft:ender_eye", 2),
+                    ("minecraft:lodestone", 1),
+                    ("minecraft:stone_bricks", 3),
                 ]),
                 &cfg
             )
@@ -382,7 +448,8 @@ mod tests {
             ("minecraft:lodestone", 4),
             ("minecraft:sandstone", 12),
         ]);
-        let spec = match_crafted_recipe("lodestone", &missing, &cfg).expect("stacked craft");
+        let spec =
+            match_crafted_recipe("chiseled_sandstone", &missing, &cfg).expect("stacked craft");
         assert_eq!(
             spec.kind,
             TravelItemKind::Waystone(WaystoneVariant::Sandstone)

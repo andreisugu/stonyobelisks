@@ -39,7 +39,7 @@ pub enum WaystoneVariant {
     Prismarine,
     /// Pillar quartz obelisk.
     Quartz,
-    /// Oxidized/cut copper obelisk.
+    /// Waxed copper obelisk (never oxidizes).
     Copper,
     /// Carved tuff obelisk.
     Tuff,
@@ -133,7 +133,7 @@ impl WaystoneVariant {
             Self::Blackstone => "minecraft:polished_blackstone_bricks",
             Self::Prismarine => "minecraft:prismarine_bricks",
             Self::Quartz => "minecraft:quartz_pillar",
-            Self::Copper => "minecraft:cut_copper",
+            Self::Copper => "minecraft:waxed_cut_copper",
             Self::Tuff => "minecraft:tuff_bricks",
         }
     }
@@ -152,7 +152,7 @@ impl WaystoneVariant {
             Self::Blackstone => "minecraft:chiseled_polished_blackstone",
             Self::Prismarine => "minecraft:dark_prismarine",
             Self::Quartz => "minecraft:chiseled_quartz_block",
-            Self::Copper => "minecraft:chiseled_copper",
+            Self::Copper => "minecraft:waxed_chiseled_copper",
             Self::Tuff => "minecraft:chiseled_tuff_bricks",
         }
     }
