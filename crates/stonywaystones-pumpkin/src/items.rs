@@ -5,7 +5,7 @@ use pumpkin_plugin_api::common::{NbtTag, NbtTree};
 use pumpkin_plugin_api::item_stack::ItemStack;
 use pumpkin_plugin_api::persistent_data::string_tree;
 use pumpkin_plugin_api::recipe::{
-    Ingredient, RecipeManager, ShapedRecipeBuilder, ShapelessRecipeBuilder,
+    Ingredient, RecipeCategory, RecipeManager, ShapedRecipeBuilder, ShapelessRecipeBuilder,
 };
 use stonywaystones_core::config::RecipesConfig;
 use stonywaystones_core::{TravelItemKind, WaystoneVariant};
@@ -276,6 +276,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
                 .key('E', Ingredient::item("minecraft:ender_eye"))
                 .key('L', Ingredient::item("minecraft:lodestone"))
                 .key('B', Ingredient::item(variant.craft_ingredient()))
+                .category(RecipeCategory::Building)
                 .group("stonywaystones:waystones");
             match recipes.register_shaped_recipe(builder).await {
                 Ok(()) => registered += 1,
@@ -291,7 +292,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .key('A', Ingredient::item("minecraft:amethyst_shard"))
             .key('E', Ingredient::item("minecraft:ender_eye"))
             .key('D', Ingredient::item("minecraft:diamond"))
-            .group("stonywaystones:travel");
+            .category(RecipeCategory::Misc);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
             Err(err) => warn!(?err, "failed to register warp_stone recipe"),
@@ -306,6 +307,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .key('A', Ingredient::item("minecraft:amethyst_shard"))
             .key('P', Ingredient::item("minecraft:paper"))
             .key('E', Ingredient::item("minecraft:ender_pearl"))
+            .category(RecipeCategory::Misc)
             .group("stonywaystones:scrolls");
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
@@ -317,6 +319,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .ingredient_count(Ingredient::item("minecraft:paper"), 3)
             .ingredient(Ingredient::item("minecraft:ender_pearl"))
             .ingredient(Ingredient::item("minecraft:compass"))
+            .category(RecipeCategory::Misc)
             .group("stonywaystones:scrolls");
         match recipes.register_shapeless_recipe(builder).await {
             Ok(()) => registered += 1,
@@ -329,6 +332,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .ingredient(Ingredient::item("minecraft:ender_pearl"))
             .ingredient(Ingredient::item("minecraft:amethyst_shard"))
             .ingredient(Ingredient::item("minecraft:lapis_lazuli"))
+            .category(RecipeCategory::Misc)
             .group("stonywaystones:scrolls");
         match recipes.register_shapeless_recipe(builder).await {
             Ok(()) => registered += 1,
@@ -343,7 +347,7 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .key('A', Ingredient::item("minecraft:amethyst_shard"))
             .key('E', Ingredient::item("minecraft:ender_pearl"))
             .key('B', Ingredient::item("minecraft:polished_blackstone"))
-            .group("stonywaystones:travel");
+            .category(RecipeCategory::Redstone);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
             Err(err) => warn!(?err, "failed to register warp_plate recipe"),
