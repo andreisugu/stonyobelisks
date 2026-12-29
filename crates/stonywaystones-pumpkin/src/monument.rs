@@ -144,7 +144,7 @@ pub fn warp_plate_nameplate_text(plate: &WarpPlate, target_name: Option<&str>) -
         Some(target) => format!("&b→ &f{target}"),
         None => "&7Unlinked".to_owned(),
     };
-    TextComponent::from_legacy_string_with_code(&format!("&5&l{}\n{subtitle}", plate.name), '&')
+    TextComponent::from_legacy_string_with_code(&format!("&d&l{}\n{subtitle}", plate.name), '&')
 }
 
 /// Removes any existing floating nameplate entity associated with `plate`.

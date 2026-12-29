@@ -152,7 +152,7 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
         }
         TravelItemKind::WarpPlate(variant) => {
             let item = ItemStack::new(variant.item_material(), count);
-            item.set_custom_name(Some(legacy(&format!("&5{}", variant.display_name()))))
+            item.set_custom_name(Some(legacy(&format!("&d{}", variant.display_name()))))
                 .await;
             item.set_lore(vec![
                 legacy("&7Place on the ground, then sneak + right-click to link"),
