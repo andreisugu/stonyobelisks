@@ -3,18 +3,20 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::TextComponent;
-use pumpkin_plugin_api::common::ClickType;
+use pumpkin_plugin_api::common::{BlockPos, ClickType};
 use pumpkin_plugin_api::forms::{CustomFormBuilder, FormResponse, SimpleFormBuilder};
 use pumpkin_plugin_api::gui::Gui;
 use pumpkin_plugin_api::item_stack::ItemStack;
 use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::scheduler;
 use pumpkin_plugin_api::screens_wit::Screen;
+use pumpkin_plugin_api::world::BlockFlags;
 use stonywaystones_core::{BlockCoord, Visibility, Waystone, WaystoneService};
 use uuid::Uuid;
 
 use crate::monument;
 use crate::runtime::{
-    BedrockFormKind, BedrockSession, ChatPrompt, ChatPromptAction, GuiSession, Runtime,
+    BedrockFormKind, BedrockSession, GuiSession, Runtime, SignPrompt, SignPromptAction,
 };
 
 /// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
@@ -83,6 +85,7 @@ pub async fn open_java_chest_gui(
     page: usize,
 ) {
     let player_uuid = Runtime::uuid_of(player);
+    runtime.clear_sign_prompt(player).await;
     let player_name = player.get_name();
     let is_manager = runtime.is_manager(player).await;
     let can_edit_visibility = runtime.can_edit_visibility(player).await;
@@ -265,7 +268,7 @@ pub async fn open_java_chest_gui(
             "&bRename Waystone",
             &[
                 &format!("&7Current: &f{}", src.name),
-                "&eClick and type the new name privately in chat.",
+                "&eClick to open the Sign Editor.",
             ],
         )
         .await;
@@ -282,7 +285,7 @@ pub async fn open_java_chest_gui(
                 "&dManage Shared Players",
                 &[
                     &share_summary,
-                    "&eClick and type &fplayer&e to add or &c-player&e to remove.",
+                    "&eClick to edit via Sign Editor (&fplayer&e / &c-player&e).",
                 ],
             )
             .await;
@@ -730,24 +733,7 @@ pub async fn handle_gui_click(
         }
         SLOT_RENAME if session.can_manage_source => {
             if let Some(src_id) = session.source_waystone {
-                if let Ok(mut prompts) = runtime.chat_prompts.lock() {
-                    prompts.insert(
-                        player_uuid,
-                        ChatPrompt {
-                            waystone_id: src_id,
-                            action: ChatPromptAction::Rename,
-                            expires_at: Runtime::now_epoch() + 30,
-                        },
-                    );
-                }
-                if let Ok(mut guis) = runtime.guis.lock() {
-                    guis.remove(&player_uuid);
-                }
-                player.close_inventory().await;
-                Runtime::send_player(
-                    player,
-                    "&6[SW]&r &eType the new Waystone name in chat (or &7cancel&e) within 30s — your reply stays private.",
-                );
+                open_sign_prompt(runtime, player, src_id, SignPromptAction::Rename).await;
             }
         }
         SLOT_SHARE if session.can_manage_source && session.can_edit_share => {
@@ -759,30 +745,180 @@ pub async fn handle_gui_click(
                     );
                     return true;
                 }
-                if let Ok(mut prompts) = runtime.chat_prompts.lock() {
-                    prompts.insert(
-                        player_uuid,
-                        ChatPrompt {
-                            waystone_id: src_id,
-                            action: ChatPromptAction::Share,
-                            expires_at: Runtime::now_epoch() + 30,
-                        },
-                    );
-                }
-                if let Ok(mut guis) = runtime.guis.lock() {
-                    guis.remove(&player_uuid);
-                }
-                player.close_inventory().await;
-                Runtime::send_player(
-                    player,
-                    "&6[SW]&r &eType usernames in chat to share (e.g. &fAlice, Bob&e or &c-Bob&e to remove; &7cancel&e to abort). Replies stay private.",
-                );
+                open_sign_prompt(runtime, player, src_id, SignPromptAction::Share).await;
             }
         }
         _ => {}
     }
 
     true
+}
+
+/// Picks a nearby `air` coordinate inside the player's loaded chunk for the transient Sign Editor block.
+fn pick_sign_prompt_pos(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    world_key: &str,
+) -> Option<BlockPos> {
+    let world = player.get_world();
+    let pos = player.get_position();
+    let px = pos.0.floor() as i32;
+    let py = pos.1.floor() as i32;
+    let pz = pos.2.floor() as i32;
+    let (min_y, max_y) = if world_key.eq_ignore_ascii_case("minecraft:overworld") {
+        (-60, 310)
+    } else {
+        (4, 248)
+    };
+    let candidates = [
+        BlockPos {
+            x: px,
+            y: (py + 4).clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px,
+            y: (py + 3).clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px,
+            y: (py + 5).clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px,
+            y: (py - 3).clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px + 1,
+            y: py.clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px - 1,
+            y: py.clamp(min_y, max_y),
+            z: pz,
+        },
+        BlockPos {
+            x: px,
+            y: py.clamp(min_y, max_y),
+            z: pz + 1,
+        },
+        BlockPos {
+            x: px,
+            y: py.clamp(min_y, max_y),
+            z: pz - 1,
+        },
+    ];
+    for candidate in candidates {
+        if !world.get_block_state(candidate).is_air {
+            continue;
+        }
+        let coord = BlockCoord::new(world_key.to_owned(), candidate.x, candidate.y, candidate.z);
+        let occupied = runtime.service.lock().ok().is_some_and(|svc| {
+            svc.waystone_at(&coord).is_some() || svc.warp_plate_at(&coord).is_some()
+        }) || runtime.is_sign_prompt_block(&coord);
+        if !occupied {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Opens a native Minecraft Sign Editor backed by a transient `oak_sign` placed in a nearby `air`
+/// block (break-protected and restored immediately to `air` on submit, cancel, chat, GUI open,
+/// disconnect, timeout, or unload).
+///
+/// Pumpkin `0.3.1+26.4.1-26.70` + Horizon `nightly-2026-12-29-fbf1ec3` keeps the Sign Editor closed
+/// on pure client-only `send_block_change` + `CBlockEntityData` signs and immediately closes it if
+/// the block reverts to `air` while open, so a transient server-backed block is required for live
+/// Sign Editor support.
+async fn open_sign_prompt(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    waystone_id: Uuid,
+    action: SignPromptAction,
+) {
+    let player_uuid = Runtime::uuid_of(player);
+    runtime.clear_sign_prompt(player).await;
+
+    let world = player.get_world();
+    let world_key = monument::world_key(&world);
+    let Some(fake_pos) = pick_sign_prompt_pos(runtime, player, &world_key) else {
+        Runtime::send_player(
+            player,
+            "&6[SW]&r &cNo empty space nearby to open the Sign Editor — use &f/ws rename&c or &f/ws share&c.",
+        );
+        return;
+    };
+    let expires_at = Runtime::now_epoch() + 60;
+
+    if let Ok(mut guis) = runtime.guis.lock() {
+        guis.remove(&player_uuid);
+    }
+    if let Ok(mut prompts) = runtime.sign_prompts.lock() {
+        prompts.insert(
+            player_uuid,
+            SignPrompt {
+                waystone_id,
+                action,
+                world_key,
+                fake_pos,
+                expires_at,
+            },
+        );
+    }
+
+    player.close_inventory().await;
+    let _ = world
+        .set_block_by_name(
+            fake_pos,
+            "minecraft:oak_sign".to_owned(),
+            BlockFlags::NOTIFY_LISTENERS,
+        )
+        .await;
+
+    match action {
+        SignPromptAction::Rename => {
+            Runtime::send_player(
+                player,
+                "&6[SW]&r &eType the new Waystone name on the sign and click &fDone&e (leave blank to cancel).",
+            );
+            Runtime::send_actionbar(player, "&eType the new name and click Done");
+        }
+        SignPromptAction::Share => {
+            Runtime::send_player(
+                player,
+                "&6[SW]&r &eType usernames on the sign (one per line or comma-separated; &c-name&e to remove). Leave blank to cancel.",
+            );
+            Runtime::send_actionbar(player, "&eType player names and click Done");
+        }
+    }
+
+    // Open the editor on tick +1 so the client processes CCloseScreen and the transient sign block first.
+    let rt = runtime.clone();
+    let wit_id = monument::to_wit_uuid(player_uuid);
+    scheduler::schedule_delayed_task(1, move |server| async move {
+        let still_active = rt
+            .sign_prompts
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&player_uuid).cloned())
+            .is_some_and(|p| {
+                p.fake_pos.x == fake_pos.x
+                    && p.fake_pos.y == fake_pos.y
+                    && p.fake_pos.z == fake_pos.z
+                    && p.expires_at == expires_at
+            });
+        if !still_active {
+            return;
+        }
+        if let Some(p) = server.get_player_by_uuid(wit_id) {
+            p.open_sign_editor(fake_pos, true);
+        }
+    });
 }
 
 /// Opens a native Bedrock `SimpleForm` listing visible Waystones (+ optional Manage button).
@@ -798,6 +934,7 @@ async fn open_bedrock_waystone_form(
         return;
     };
     let player_uuid = Runtime::uuid_of(player);
+    runtime.clear_sign_prompt(player).await;
     let player_name = player.get_name();
     let is_manager = runtime.is_manager(player).await;
     let bypass = runtime

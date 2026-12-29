@@ -7,10 +7,11 @@ use pumpkin_plugin_api::common::{GameMode, Hand, Position};
 use pumpkin_plugin_api::events::{
     BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent, CraftItemEvent,
     EntityDamageEvent, EntityExplodeEvent, EventHandler, EventRef, InventoryClickEvent,
-    InventoryCloseEvent, InventoryOpenEvent, PlayerChatEvent, PlayerInteractEvent, PlayerJoinEvent,
-    PlayerLeaveEvent, PlayerMoveEvent,
+    InventoryCloseEvent, InventoryOpenEvent, PacketReceivedEvent, PlayerChatEvent,
+    PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent,
 };
-use pumpkin_plugin_api::events_wit::InteractAction;
+use pumpkin_plugin_api::events_wit::{InteractAction, ServerboundPacket};
+use pumpkin_plugin_api::java_packets::ServerboundPacket as JavaServerboundPacket;
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::{Server, scheduler};
@@ -22,7 +23,7 @@ use uuid::Uuid;
 
 use crate::items;
 use crate::monument;
-use crate::runtime::{ChatPromptAction, CraftingSession, Runtime};
+use crate::runtime::{CraftingSession, Runtime, SignPromptAction};
 use crate::ui;
 use crate::{PLACE_PERM, USE_PERM};
 
@@ -297,6 +298,12 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
             ev.block_pos.y,
             ev.block_pos.z,
         );
+        if self.runtime.is_sign_prompt_block(&coord) {
+            ev.should_drop = false;
+            ev.cancelled = true;
+            let _ = event.set(ev);
+            return;
+        }
 
         let (found_ws, found_plate, plate_above) = {
             let Ok(svc) = self.runtime.service.lock() else {
@@ -555,6 +562,10 @@ impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
                 !svc.is_explosion_protected(&coord)
             });
         }
+        ev.affected_blocks.retain(|pos| {
+            let coord = BlockCoord::new(world_key.clone(), pos.x, pos.y, pos.z);
+            !self.runtime.is_sign_prompt_block(&coord)
+        });
         if ev.affected_blocks.len() != before {
             let _ = event.set(ev);
         }
@@ -920,6 +931,7 @@ pub struct OnInventoryOpen {
 impl EventHandler<InventoryOpenEvent> for OnInventoryOpen {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryOpenEvent>) {
         let Ok(ev) = event.get() else { return };
+        self.runtime.clear_sign_prompt(&ev.player).await;
         if ev.window_type != Some(Screen::Crafting) {
             return;
         }
@@ -1190,102 +1202,173 @@ impl EventHandler<BedrockFormResponseEvent> for OnBedrockFormResponse {
     }
 }
 
-/// Intercepts private chat-input replies for Java GUI Rename / Share prompts.
-pub struct OnPlayerChat {
+/// Parsed operation from a Share Sign Editor submission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShareOp {
+    /// Add a player username to `shared_with`.
+    Add(String),
+    /// Remove a player username from `shared_with`.
+    Remove(String),
+}
+
+/// Joins non-empty trimmed sign lines with a single space for Waystone renaming.
+pub(crate) fn parse_sign_rename(lines: [&str; 4]) -> Option<String> {
+    let joined = lines
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
+}
+
+/// Extracts share add/remove operations from all four sign lines (one per line or comma-separated).
+pub(crate) fn parse_sign_share_tokens(lines: [&str; 4]) -> Vec<ShareOp> {
+    let mut ops = Vec::new();
+    for line in lines {
+        for raw in line.split(',') {
+            let token = raw.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if let Some(target) = token.strip_prefix('-') {
+                let name = target.trim();
+                if !name.is_empty() {
+                    ops.push(ShareOp::Remove(name.to_owned()));
+                }
+            } else {
+                ops.push(ShareOp::Add(token.to_owned()));
+            }
+        }
+    }
+    ops
+}
+
+/// Intercepts `SUpdateSign` packets for active client-only Sign Editor prompts (Rename / Share).
+pub struct OnPacketReceived {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
 }
 
-impl EventHandler<PlayerChatEvent> for OnPlayerChat {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
+impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PacketReceivedEvent>) {
         let Ok(mut ev) = event.get() else { return };
+        let ServerboundPacket::Java(JavaServerboundPacket::SUpdateSign(sign)) = ev.packet.clone()
+        else {
+            return;
+        };
+
         let player_uuid = Runtime::uuid_of(&ev.player);
         let now = Runtime::now_epoch();
-
-        let prompt = {
-            let Ok(mut map) = self.runtime.chat_prompts.lock() else {
+        let (prompt, expired) = {
+            let Ok(mut map) = self.runtime.sign_prompts.lock() else {
                 return;
             };
-            match map.remove(&player_uuid) {
-                Some(p) if now <= p.expires_at => Some(p),
-                _ => None,
+            match map.get(&player_uuid) {
+                Some(p) if now > p.expires_at => (None, map.remove(&player_uuid)),
+                Some(p)
+                    if p.fake_pos.x == sign.location.0
+                        && p.fake_pos.y == sign.location.1
+                        && p.fake_pos.z == sign.location.2 =>
+                {
+                    (map.remove(&player_uuid), None)
+                }
+                _ => (None, None),
             }
         };
-        let Some(prompt) = prompt else { return };
 
-        let reply = ev.message.trim().to_owned();
-        if reply.eq_ignore_ascii_case("cancel") {
-            Runtime::send_player(&ev.player, "&6[SW]&r &7Cancelled.");
-            ev.cancelled = true;
-            let _ = event.set(ev);
+        if let Some(stale) = expired {
+            self.runtime
+                .restore_sign_prompt_block(&stale.world_key, stale.fake_pos)
+                .await;
+            ev.player.reset_block_change(stale.fake_pos);
             return;
         }
+        let Some(prompt) = prompt else { return };
 
+        self.runtime
+            .restore_sign_prompt_block(&prompt.world_key, prompt.fake_pos)
+            .await;
+        ev.player.reset_block_change(prompt.fake_pos);
+
+        let lines = [
+            sign.line_1.as_str(),
+            sign.line_2.as_str(),
+            sign.line_3.as_str(),
+            sign.line_4.as_str(),
+        ];
         let is_manager = self.runtime.is_manager(&ev.player).await;
+
         match prompt.action {
-            ChatPromptAction::Rename => {
-                let res = {
-                    let Ok(mut svc) = self.runtime.service.lock() else {
-                        return;
-                    };
-                    svc.rename_waystone(prompt.waystone_id, Some(player_uuid), is_manager, &reply)
-                };
-                match res {
-                    Ok(ws) => {
-                        ui::refresh_waystone_nameplate(&self.runtime, &ws).await;
-                        Runtime::send_player(
+            SignPromptAction::Rename => match parse_sign_rename(lines) {
+                None => Runtime::send_player(&ev.player, "&6[SW]&r &7Rename cancelled."),
+                Some(new_name) => {
+                    let res = self.runtime.service.lock().ok().map(|mut svc| {
+                        svc.rename_waystone(
+                            prompt.waystone_id,
+                            Some(player_uuid),
+                            is_manager,
+                            &new_name,
+                        )
+                    });
+                    match res {
+                        Some(Ok(ws)) => {
+                            ui::refresh_waystone_nameplate(&self.runtime, &ws).await;
+                            Runtime::send_player(
+                                &ev.player,
+                                &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
+                            );
+                        }
+                        Some(Err(err)) => Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
-                        );
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        ),
+                        None => {}
                     }
-                    Err(err) => Runtime::send_player(
-                        &ev.player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                    ),
                 }
-            }
-            ChatPromptAction::Share => {
-                let mut added = Vec::new();
-                let mut removed = Vec::new();
-                let mut last_err = None;
-                {
-                    let Ok(mut svc) = self.runtime.service.lock() else {
-                        return;
-                    };
-                    for token in reply.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                        if let Some(target) = token.strip_prefix('-') {
-                            match svc.share_remove(
-                                prompt.waystone_id,
-                                Some(player_uuid),
-                                is_manager,
-                                target.trim(),
-                            ) {
-                                Ok(true) => removed.push(target.trim().to_owned()),
-                                Ok(false) => {}
-                                Err(err) => last_err = Some(err),
-                            }
-                        } else {
-                            match svc.share_add(
-                                prompt.waystone_id,
-                                Some(player_uuid),
-                                is_manager,
-                                token,
-                            ) {
-                                Ok(true) => added.push(token.to_owned()),
-                                Ok(false) => {}
-                                Err(err) => last_err = Some(err),
+            },
+            SignPromptAction::Share => {
+                let ops = parse_sign_share_tokens(lines);
+                if ops.is_empty() {
+                    Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
+                } else {
+                    let mut added = Vec::new();
+                    let mut removed = Vec::new();
+                    let mut last_err = None;
+                    if let Ok(mut svc) = self.runtime.service.lock() {
+                        for op in ops {
+                            match op {
+                                ShareOp::Remove(name) => {
+                                    match svc.share_remove(
+                                        prompt.waystone_id,
+                                        Some(player_uuid),
+                                        is_manager,
+                                        &name,
+                                    ) {
+                                        Ok(true) => removed.push(name),
+                                        Ok(false) => {}
+                                        Err(err) => last_err = Some(err),
+                                    }
+                                }
+                                ShareOp::Add(name) => {
+                                    match svc.share_add(
+                                        prompt.waystone_id,
+                                        Some(player_uuid),
+                                        is_manager,
+                                        &name,
+                                    ) {
+                                        Ok(true) => added.push(name),
+                                        Ok(false) => {}
+                                        Err(err) => last_err = Some(err),
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                if let Some(err) = last_err {
-                    Runtime::send_player(
-                        &ev.player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
-                    );
-                } else if added.is_empty() && removed.is_empty() {
-                    Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
-                } else {
                     if !added.is_empty() {
                         Runtime::send_player(
                             &ev.player,
@@ -1298,11 +1381,36 @@ impl EventHandler<PlayerChatEvent> for OnPlayerChat {
                             &format!("&6[SW]&r &eUnshared: &f{}&e.", removed.join(", ")),
                         );
                     }
+                    if let Some(err) = last_err {
+                        Runtime::send_player(
+                            &ev.player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
+                    } else if added.is_empty() && removed.is_empty() {
+                        Runtime::send_player(
+                            &ev.player,
+                            "&6[SW]&r &7No share list changes were made.",
+                        );
+                    }
                 }
             }
         }
+
         ev.cancelled = true;
         let _ = event.set(ev);
+    }
+}
+
+/// Clears any stale/expired Sign Editor prompt when a player sends a chat message.
+pub struct OnPlayerChat {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+impl EventHandler<PlayerChatEvent> for OnPlayerChat {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
+        let Ok(ev) = event.get() else { return };
+        self.runtime.clear_sign_prompt(&ev.player).await;
     }
 }
 
@@ -1460,7 +1568,45 @@ pub struct OnPlayerLeave {
 impl EventHandler<PlayerLeaveEvent> for OnPlayerLeave {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         let Ok(ev) = event.get() else { return };
-        self.runtime
-            .clear_player_sessions(Runtime::uuid_of(&ev.player));
+        if let Some(prompt) = self
+            .runtime
+            .clear_player_sessions(Runtime::uuid_of(&ev.player))
+        {
+            self.runtime
+                .restore_sign_prompt_block(&prompt.world_key, prompt.fake_pos)
+                .await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShareOp, parse_sign_rename, parse_sign_share_tokens};
+
+    #[test]
+    fn sign_rename_joins_non_empty_lines_and_cancels_when_blank() {
+        assert_eq!(parse_sign_rename(["", "  ", "", "\t"]), None);
+        assert_eq!(
+            parse_sign_rename(["  Starfall ", "Spire  ", "", ""]),
+            Some("Starfall Spire".to_owned())
+        );
+        assert_eq!(
+            parse_sign_rename(["", "North", "", "Outpost"]),
+            Some("North Outpost".to_owned())
+        );
+    }
+
+    #[test]
+    fn sign_share_parses_multiline_and_comma_separated_tokens() {
+        assert!(parse_sign_share_tokens(["", "  ", ",", "-"]).is_empty());
+        assert_eq!(
+            parse_sign_share_tokens(["Alice", "Bob, -Charlie", "  - Dave  ", ""]),
+            vec![
+                ShareOp::Add("Alice".to_owned()),
+                ShareOp::Add("Bob".to_owned()),
+                ShareOp::Remove("Charlie".to_owned()),
+                ShareOp::Remove("Dave".to_owned()),
+            ]
+        );
     }
 }

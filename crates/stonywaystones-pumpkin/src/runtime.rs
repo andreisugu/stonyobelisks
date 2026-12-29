@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pumpkin_plugin_api::common::Position;
+use pumpkin_plugin_api::common::{BlockPos, Position};
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::{EntityType, Server, TextComponent};
 use stonywaystones_core::config::PolicyConfig;
@@ -86,23 +86,27 @@ pub enum BedrockFormKind {
     },
 }
 
-/// Private chat-capture prompt opened from the Java Chest GUI toolbar (Rename / Share).
+/// Native Sign Editor prompt opened from the Java Chest GUI toolbar (Rename / Share).
 #[derive(Debug, Clone)]
-pub struct ChatPrompt {
+pub struct SignPrompt {
     /// Waystone being modified.
     pub waystone_id: Uuid,
-    /// What the player's next chat message should do.
-    pub action: ChatPromptAction,
+    /// What submitting the sign should do.
+    pub action: SignPromptAction,
+    /// Canonical world/dimension key hosting the transient `oak_sign` block.
+    pub world_key: String,
+    /// Coordinates of the transient `oak_sign` block (always chosen in `air` and restored to `air`).
+    pub fake_pos: BlockPos,
     /// Expiration timestamp in Unix epoch seconds.
     pub expires_at: i64,
 }
 
-/// Action to execute when a player replies to a `ChatPrompt`.
+/// Action to execute when a player submits a `SignPrompt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatPromptAction {
-    /// Rename the waystone to the typed line.
+pub enum SignPromptAction {
+    /// Rename the waystone to the combined sign lines.
     Rename,
-    /// Add or remove (`-name`) comma-separated usernames from `shared_with`.
+    /// Add or remove (`-name`) usernames entered across sign lines / comma-separated tokens.
     Share,
 }
 
@@ -145,8 +149,8 @@ pub struct Runtime {
     pub opening_gui: Mutex<HashSet<Uuid>>,
     /// Open Bedrock form sessions keyed by form ID.
     pub bedrock_forms: Mutex<HashMap<u32, BedrockSession>>,
-    /// Pending Java chat-input prompts keyed by player UUID.
-    pub chat_prompts: Mutex<HashMap<Uuid, ChatPrompt>>,
+    /// Pending Java Sign Editor prompts keyed by player UUID.
+    pub sign_prompts: Mutex<HashMap<Uuid, SignPrompt>>,
     /// Active Crafting Table snapshots keyed by player UUID.
     pub crafting_sessions: Mutex<HashMap<Uuid, CraftingSession>>,
     /// Last combat damage timestamp (epoch secs) keyed by player UUID.
@@ -173,7 +177,7 @@ impl Runtime {
             guis: Mutex::new(HashMap::new()),
             opening_gui: Mutex::new(HashSet::new()),
             bedrock_forms: Mutex::new(HashMap::new()),
-            chat_prompts: Mutex::new(HashMap::new()),
+            sign_prompts: Mutex::new(HashMap::new()),
             crafting_sessions: Mutex::new(HashMap::new()),
             combat_tags: Mutex::new(HashMap::new()),
             plate_cooldowns: Mutex::new(HashMap::new()),
@@ -451,8 +455,64 @@ impl Runtime {
         }
     }
 
-    /// Cleans up ephemeral per-player session state on disconnect.
-    pub fn clear_player_sessions(&self, player_uuid: Uuid) {
+    /// Returns whether `coord` is currently occupied by a transient Sign Editor prompt block.
+    #[must_use]
+    pub fn is_sign_prompt_block(&self, coord: &BlockCoord) -> bool {
+        self.sign_prompts.lock().ok().is_some_and(|map| {
+            map.values().any(|p| {
+                p.fake_pos.x == coord.x
+                    && p.fake_pos.y == coord.y
+                    && p.fake_pos.z == coord.z
+                    && p.world_key.eq_ignore_ascii_case(&coord.world)
+            })
+        })
+    }
+
+    /// Restores a transient Sign Editor prompt block back to `minecraft:air` (no drops, no neighbor updates).
+    pub async fn restore_sign_prompt_block(&self, world_key: &str, pos: BlockPos) {
+        if let Some(world) = monument::find_world(&self.server, world_key) {
+            let _ = world
+                .set_block_by_name(
+                    pos,
+                    "minecraft:air".to_owned(),
+                    pumpkin_plugin_api::world::BlockFlags::NOTIFY_LISTENERS,
+                )
+                .await;
+        }
+    }
+
+    /// Removes any pending Sign Editor prompt for `player` and restores its transient block to `air`.
+    pub async fn clear_sign_prompt(&self, player: &Player) {
+        let player_uuid = Self::uuid_of(player);
+        let removed = self
+            .sign_prompts
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&player_uuid));
+        if let Some(prompt) = removed {
+            self.restore_sign_prompt_block(&prompt.world_key, prompt.fake_pos)
+                .await;
+            player.reset_block_change(prompt.fake_pos);
+        }
+    }
+
+    /// Restores all active transient Sign Editor blocks back to `air` (used on plugin unload).
+    pub async fn clear_all_sign_prompts(&self) {
+        let pending: Vec<SignPrompt> = self
+            .sign_prompts
+            .lock()
+            .ok()
+            .map(|mut map| map.drain().map(|(_, p)| p).collect())
+            .unwrap_or_default();
+        for prompt in pending {
+            self.restore_sign_prompt_block(&prompt.world_key, prompt.fake_pos)
+                .await;
+        }
+    }
+
+    /// Cleans up ephemeral per-player session state on disconnect, returning any active Sign Editor
+    /// block that must be restored asynchronously to `air`.
+    pub fn clear_player_sessions(&self, player_uuid: Uuid) -> Option<SignPrompt> {
         if let Ok(mut g) = self.guis.lock() {
             g.remove(&player_uuid);
         }
@@ -462,9 +522,11 @@ impl Runtime {
         if let Ok(mut b) = self.bind_debounce_ms.lock() {
             b.remove(&player_uuid);
         }
-        if let Ok(mut p) = self.chat_prompts.lock() {
-            p.remove(&player_uuid);
-        }
+        let sign_prompt = self
+            .sign_prompts
+            .lock()
+            .ok()
+            .and_then(|mut p| p.remove(&player_uuid));
         if let Ok(mut c) = self.crafting_sessions.lock() {
             c.remove(&player_uuid);
         }
@@ -474,6 +536,7 @@ impl Runtime {
         if let Ok(mut f) = self.bedrock_forms.lock() {
             f.retain(|_, s| s.player_uuid != player_uuid);
         }
+        sign_prompt
     }
 
     /// Initiates a warp (either starting a stand-still warmup or teleporting immediately).
@@ -699,9 +762,34 @@ impl Runtime {
         Ok(())
     }
 
-    /// Processes due teleport warmups once per second from the repeating scheduler task.
+    /// Processes due teleport warmups and expires stale Sign Editor prompts once per second.
     pub async fn tick_warmups(&self) {
         let now = Self::now_epoch();
+        let expired_signs: Vec<(Uuid, SignPrompt)> = {
+            let Ok(mut map) = self.sign_prompts.lock() else {
+                return;
+            };
+            let stale: Vec<Uuid> = map
+                .iter()
+                .filter(|(_, p)| now > p.expires_at)
+                .map(|(id, _)| *id)
+                .collect();
+            stale
+                .into_iter()
+                .filter_map(|id| map.remove(&id).map(|p| (id, p)))
+                .collect()
+        };
+        for (player_uuid, prompt) in expired_signs {
+            self.restore_sign_prompt_block(&prompt.world_key, prompt.fake_pos)
+                .await;
+            if let Some(player) = self
+                .server
+                .get_player_by_uuid(monument::to_wit_uuid(player_uuid))
+            {
+                player.reset_block_change(prompt.fake_pos);
+            }
+        }
+
         let due: Vec<(Uuid, PendingWarmup)> = {
             let Ok(mut map) = self.warmups.lock() else {
                 return;

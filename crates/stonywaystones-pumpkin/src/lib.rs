@@ -163,12 +163,19 @@ impl Plugin for StonyWaystonesPlugin {
             EventPriority::High,
             true,
         );
+        context.register_event_handler::<pumpkin_plugin_api::events::PacketReceivedEvent, _>(
+            events::OnPacketReceived {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Normal,
+            true,
+        );
         context.register_event_handler::<pumpkin_plugin_api::events::PlayerChatEvent, _>(
             events::OnPlayerChat {
                 runtime: runtime.clone(),
             },
             EventPriority::Low,
-            true,
+            false,
         );
 
         // Notification handlers
@@ -246,6 +253,9 @@ impl Plugin for StonyWaystonesPlugin {
     }
 
     async fn on_unload(&self, _context: Context) -> Result<()> {
+        if let Some(rt) = self.runtime.get() {
+            rt.clear_all_sign_prompts().await;
+        }
         info!("StonyWaystones unloaded");
         Ok(())
     }
