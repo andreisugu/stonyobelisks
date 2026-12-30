@@ -1,0 +1,198 @@
+{
+  "name": "StonyWaystones",
+  "category": "Utilities",
+  "price_cents": 0,
+  "api_version": "0.2.0",
+  "pumpkin_host_verified": "0.3.1+26.4.1-26.70",
+  "rust_sdk": "0.3.0+26.4-26.70",
+  "wasm_target": "wasm32-wasip3",
+  "license": "Apache-2.0",
+  "source_link": "",
+  "pre_publish_checklist": [
+    "Set public GitHub repository URL in source_link (containing Apache-2.0 LICENSE) and add a Source & Issues link under Community & Support.",
+    "Tag a clean release semver (e.g. v0.1.0) so Cargo/WASM version matches the Market release tag.",
+    "Once the GitHub repo is public, embed raw GitHub URLs for docs/storefront/recipes/*.gif and travel-items.png into pumpkin.md (or upload them to the gallery alongside screenshots)."
+  ],
+  "keywords": [
+    "waystones",
+    "teleport",
+    "warp",
+    "travel",
+    "survival",
+    "bedrock"
+  ],
+  "icon_path": "docs/storefront/icon.png",
+  "description_path": "docs/storefront/pumpkin.md",
+  "screenshots": [
+    {
+      "file": "docs/storefront/screenshots/01-all-variants-showcase.png",
+      "caption": "All 12 craftable Waystone monument variants and all 8 craftable Warp Plate variants in natural Overworld terrain with live floating holograms."
+    },
+    {
+      "file": "docs/storefront/screenshots/02-recipe-book-variants.png",
+      "caption": "All 12 Waystone variants stacked cleanly in a single vanilla-style Recipe Book slot alongside a live 3x3 Waxed Copper Waystone crafting grid."
+    },
+    {
+      "file": "docs/storefront/screenshots/03-crafted-item-tooltip.png",
+      "caption": "Freshly crafted enchanted Andesite Waystone item with custom name, survival placement hint, and Anvil rename tip."
+    }
+  ],
+  "recipe_graphics": [
+    {
+      "file": "docs/storefront/recipes/waystones-variants.gif",
+      "caption": "Animated crafting recipe cycling through all 12 Waystone monument variants."
+    },
+    {
+      "file": "docs/storefront/recipes/warp-plates-variants.gif",
+      "caption": "Animated crafting recipe cycling through all 8 Warp Plate variants."
+    },
+    {
+      "file": "docs/storefront/recipes/travel-items.png",
+      "caption": "Crafting recipes for Warp Stone, Warp Scroll (x3), Return Scroll (x3), and Bound Scroll (x3)."
+    }
+  ],
+  "declared_permissions": [
+    "fs.read.data",
+    "fs.write.data"
+  ],
+  "commands": [
+    {
+      "name": "waystones",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws", "waystone", "stonywaystones"],
+      "description": "Root command for StonyWaystones — shows Page 1 command help when run with no arguments."
+    },
+    {
+      "name": "waystones help [1/2]",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws help", "waystone help", "stonywaystones help"],
+      "description": "Show paginated player (page 1) and owner/admin (page 2) command help."
+    },
+    {
+      "name": "waystones recipes",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws recipes", "waystone recipes", "stonywaystones recipes"],
+      "description": "Open the interactive in-game crafting recipe viewer (Java 3x3 Chest GUI with variant cycling or Bedrock SimpleForm)."
+    },
+    {
+      "name": "waystones info",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws info", "waystone info", "stonywaystones info"],
+      "description": "Show plugin version, Waystone/Warp Plate/player counts, revision, and active settings."
+    },
+    {
+      "name": "waystones list [page]",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws list", "waystone list", "stonywaystones list"],
+      "description": "List all Waystones visible to you in chat with visibility and optional coordinates."
+    },
+    {
+      "name": "waystones pin <waystone>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws pin", "waystone pin", "stonywaystones pin"],
+      "description": "Pin or unpin a visible Waystone to the top of your personal list."
+    },
+    {
+      "name": "waystones hide <waystone>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws hide", "waystone hide", "stonywaystones hide"],
+      "description": "Hide a Waystone from your personal GUI list without forgetting it."
+    },
+    {
+      "name": "waystones unhide <waystone>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws unhide", "waystone unhide", "stonywaystones unhide"],
+      "description": "Restore a previously hidden Waystone to your GUI list."
+    },
+    {
+      "name": "waystones forget <waystone>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws forget", "waystone forget", "stonywaystones forget"],
+      "description": "Forget a discovered Waystone from your personal discovery list."
+    },
+    {
+      "name": "waystones reorder \"<waystone>\" <up/down/top>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws reorder", "waystone reorder", "stonywaystones reorder"],
+      "description": "Move a Waystone up, down, or to the top of your personal GUI ordering."
+    },
+    {
+      "name": "waystones menu",
+      "permission": "stonywaystones:command.menu",
+      "aliases": ["sws menu", "waystone menu", "stonywaystones menu"],
+      "description": "Open the Waystones Chest GUI (Java) or native SimpleForm (Bedrock) from anywhere."
+    },
+    {
+      "name": "waystones warp <waystone>",
+      "permission": "stonywaystones:command.warp",
+      "aliases": ["sws warp", "waystone warp", "stonywaystones warp"],
+      "description": "Teleport directly to a discovered, public, or shared Waystone."
+    },
+    {
+      "name": "waystones rename \"<waystone>\" <new-name>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws rename", "waystone rename", "stonywaystones rename"],
+      "description": "Rename a Waystone you own (or any Waystone as a manager) and update its hologram and linked Warp Plates."
+    },
+    {
+      "name": "waystones icon \"<waystone>\" [hand/reset/<item>]",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws icon", "waystone icon", "stonywaystones icon"],
+      "description": "Set or reset the GUI icon item of an owned Waystone."
+    },
+    {
+      "name": "waystones visibility \"<waystone>\" <discoverable/public/private>",
+      "permission": "stonywaystones:edit.visibility",
+      "aliases": ["sws visibility", "waystone visibility", "stonywaystones visibility"],
+      "description": "Set an owned Waystone's visibility (setting Public also requires stonywaystones:visibility.public)."
+    },
+    {
+      "name": "waystones protect \"<waystone>\" <on/off>",
+      "permission": "stonywaystones:edit.protection",
+      "aliases": ["sws protect", "waystone protect", "stonywaystones protect"],
+      "description": "Enable or disable break and explosion protection on an owned Waystone."
+    },
+    {
+      "name": "waystones hologram \"<name>\" <on/off>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws hologram", "waystone hologram", "stonywaystones hologram"],
+      "description": "Show or hide the floating TextDisplay hologram on an owned Waystone or Warp Plate."
+    },
+    {
+      "name": "waystones share \"<waystone>\" <add/remove/list> [player]",
+      "permission": "stonywaystones:edit.share",
+      "aliases": ["sws share", "waystone share", "stonywaystones share"],
+      "description": "Add, remove, or list players allowed to access an owned Private Waystone."
+    },
+    {
+      "name": "waystones remove <waystone>",
+      "permission": "stonywaystones:use",
+      "aliases": ["sws remove", "waystone remove", "stonywaystones remove"],
+      "description": "Dismantle an owned Waystone cleanly from the world and storage."
+    },
+    {
+      "name": "waystones give <player> <item> [variant] [amount]",
+      "permission": "stonywaystones:manage",
+      "aliases": ["sws give", "waystone give", "stonywaystones give"],
+      "description": "Give Waystones (12 variants), Warp Plates (8 variants), Warp Stones, or Travel Scrolls to an online player."
+    },
+    {
+      "name": "waystones place \"<name>\" [variant]",
+      "permission": "stonywaystones:manage",
+      "aliases": ["sws place", "waystone place", "stonywaystones place"],
+      "description": "Place a named Waystone monument directly at your current position."
+    },
+    {
+      "name": "waystones rebuild",
+      "permission": "stonywaystones:admin",
+      "aliases": ["sws rebuild", "waystone rebuild", "stonywaystones rebuild"],
+      "description": "Rebuild all stored Waystone monuments, Warp Plates, and floating holograms in loaded worlds."
+    },
+    {
+      "name": "waystones reload",
+      "permission": "stonywaystones:admin",
+      "aliases": ["sws reload", "waystone reload", "stonywaystones reload"],
+      "description": "Hot-reload config.toml and immediately sync Waystone and Warp Plate holograms."
+    }
+  ]
+}
