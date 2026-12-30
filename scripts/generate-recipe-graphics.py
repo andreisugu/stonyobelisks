@@ -234,9 +234,8 @@ def draw_panel(draw: ImageDraw.ImageDraw, x0: int, y0: int, x1: int, y1: int) ->
     draw.line([(x1 - 3, y0 + 4), (x1 - 3, y1 - 3)], fill=BORDER_DARK, width=3)
 
 
-def draw_slot(draw: ImageDraw.ImageDraw, x: int, y: int, size: int = SLOT_SIZE, highlight: bool = False) -> None:
-    bg = (152, 142, 168, 255) if highlight else SLOT_BG
-    draw.rectangle([x, y, x + size - 1, y + size - 1], fill=bg)
+def draw_slot(draw: ImageDraw.ImageDraw, x: int, y: int, size: int = SLOT_SIZE) -> None:
+    draw.rectangle([x, y, x + size - 1, y + size - 1], fill=SLOT_BG)
     draw.line([(x, y), (x + size - 2, y)], fill=SLOT_TOP_SHADOW, width=3)
     draw.line([(x, y), (x, y + size - 2)], fill=SLOT_TOP_SHADOW, width=3)
     draw.line([(x + 1, y + size - 1), (x + size - 1, y + size - 1)], fill=SLOT_BOT_LIGHT, width=3)
@@ -301,9 +300,9 @@ def render_recipe_card(
     out_size = 96
     ox = grid_right + 90
     oy = grid_mid_y - out_size // 2
-    draw_slot(draw, ox, oy, size=out_size, highlight=True)
+    draw_slot(draw, ox, oy, size=out_size)
     out_rel, out_blk, out_plt = output
-    out_sp = load_sprite(out_rel, size=80, is_block=out_blk, is_plate=out_plt, glint=True)
+    out_sp = load_sprite(out_rel, size=80, is_block=out_blk, is_plate=out_plt, glint=False)
     img.alpha_composite(out_sp, (ox + 8, oy + 8))
 
     if output_count > 1:
