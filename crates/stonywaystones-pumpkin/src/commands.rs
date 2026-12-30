@@ -75,6 +75,11 @@ pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
         runtime: runtime.clone(),
     });
 
+    // recipes
+    let recipes = CommandNode::literal("recipes").execute(RecipesExec {
+        runtime: runtime.clone(),
+    });
+
     // list [page]
     let list = CommandNode::literal("list")
         .execute(ListExec {
@@ -416,6 +421,7 @@ pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
     root.then(help)
         .then(info)
         .then(menu)
+        .then(recipes)
         .then(list)
         .then(warp)
         .then(pin)
@@ -514,6 +520,32 @@ impl CommandHandler for MenuExec {
             return Ok(1);
         }
         ui::open_waystone_menu(&self.runtime, &player, None, None, false, false, 1).await;
+        Ok(1)
+    }
+}
+
+struct RecipesExec {
+    runtime: Arc<Runtime>,
+}
+
+impl CommandHandler for RecipesExec {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> std::result::Result<i32, CommandError> {
+        let Some(player) = sender.as_player() else {
+            send(
+                &sender,
+                "&6[SW]&r &cOnly players can open the interactive recipe viewer.",
+            );
+            return Ok(1);
+        };
+        if !require_use_perm(&self.runtime, &sender).await {
+            return Ok(1);
+        }
+        ui::open_recipes_menu(&self.runtime, &player, 1, 0).await;
         Ok(1)
     }
 }
@@ -1463,19 +1495,11 @@ fn send_help(sender: &CommandSender, page: usize) {
     if page == 1 {
         send(
             sender,
-            "&b/sws menu &8- &7Open the Waystones GUI / Bedrock Form",
+            "&b/sws recipes &8- &7Browse all 24 crafting recipes in-game",
         );
         send(
             sender,
             "&b/sws list [page] &8- &7List your visible Waystones",
-        );
-        send(
-            sender,
-            "&b/sws warp <name> &8- &7Teleport to a discovered/public Waystone",
-        );
-        send(
-            sender,
-            "&b/sws info &8- &7Show plugin version, storage counts, and settings",
         );
         send(
             sender,
@@ -1493,23 +1517,38 @@ fn send_help(sender: &CommandSender, page: usize) {
             sender,
             "&b/sws reorder <name> <up|down|top> &8- &7Customize your list order",
         );
-        send(sender, "&7Next: &b/sws help 2 &7(Owner and Admin commands)");
+        send(
+            sender,
+            "&b/sws rename <waystone> <new-name> &8- &7Rename a Waystone you own",
+        );
+        send(
+            sender,
+            "&b/sws icon <waystone> [item|reset] &8- &7Set or reset its GUI icon",
+        );
+        send(
+            sender,
+            "&b/sws hologram <name> <on|off> &8- &7Toggle floating hologram text",
+        );
+        send(
+            sender,
+            "&b/sws share <name> <add|remove|list> [player] &8- &7Manage private shares",
+        );
+        send(
+            sender,
+            "&7Tip: &fCraft items in a Crafting Table, or run &b/sws help 2 &7for Warp/Admin commands.",
+        );
     } else {
         send(
             sender,
-            "&b/sws give <player> <item> [variant] [amount] &8- &7Give travel items",
+            "&b/sws menu &8- &7Open the Waystones GUI anywhere (if allowed)",
         );
         send(
             sender,
-            "&b/sws place <name> [variant] &8- &7Place a Waystone at your feet",
+            "&b/sws warp <name> &8- &7Warp anywhere by command (if allowed)",
         );
         send(
             sender,
-            "&b/sws rename <waystone> <new-name> &8- &7Rename a Waystone",
-        );
-        send(
-            sender,
-            "&b/sws icon <waystone> [item|reset] &8- &7Set or reset GUI icon",
+            "&b/sws info &8- &7Show plugin version, storage counts, and settings",
         );
         send(
             sender,
@@ -1521,15 +1560,15 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
-            "&b/sws hologram <name> <on|off> &8- &7Show or hide a Waystone or Warp Plate hologram",
-        );
-        send(
-            sender,
-            "&b/sws share <name> <add|remove|list> [player] &8- &7Manage private shares",
-        );
-        send(
-            sender,
             "&b/sws remove <name> &8- &7Dismantle a Waystone cleanly",
+        );
+        send(
+            sender,
+            "&b/sws give <player> <item> [variant] [amount] &8- &7Give travel items",
+        );
+        send(
+            sender,
+            "&b/sws place <name> [variant] &8- &7Place a Waystone at your feet",
         );
         send(
             sender,

@@ -297,7 +297,8 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
                 .key('L', Ingredient::item("minecraft:lodestone"))
                 .key('B', Ingredient::item(variant.craft_ingredient()))
                 .category(RecipeCategory::Building)
-                .group("stonywaystones:waystones");
+                .group("stonywaystones:waystones")
+                .show_notification(true);
             match recipes.register_shaped_recipe(builder).await {
                 Ok(()) => registered += 1,
                 Err(err) => warn!(%recipe_id, ?err, "failed to register waystone recipe"),
@@ -312,7 +313,8 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .key('A', Ingredient::item("minecraft:amethyst_shard"))
             .key('E', Ingredient::item("minecraft:ender_eye"))
             .key('D', Ingredient::item("minecraft:diamond"))
-            .category(RecipeCategory::Misc);
+            .category(RecipeCategory::Misc)
+            .show_notification(true);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
             Err(err) => warn!(?err, "failed to register warp_stone recipe"),
@@ -328,7 +330,8 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             .key('P', Ingredient::item("minecraft:paper"))
             .key('E', Ingredient::item("minecraft:ender_pearl"))
             .category(RecipeCategory::Misc)
-            .group("stonywaystones:scrolls");
+            .group("stonywaystones:scrolls")
+            .show_notification(true);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
             Err(err) => warn!(?err, "failed to register warp_scroll recipe"),
@@ -370,7 +373,8 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
                 .key('E', Ingredient::item("minecraft:ender_pearl"))
                 .key('B', Ingredient::item(variant.craft_ingredient()))
                 .category(RecipeCategory::Redstone)
-                .group("stonywaystones:warp_plates");
+                .group("stonywaystones:warp_plates")
+                .show_notification(true);
             match recipes.register_shaped_recipe(builder).await {
                 Ok(()) => registered += 1,
                 Err(err) => warn!(%recipe_id, ?err, "failed to register warp_plate recipe"),

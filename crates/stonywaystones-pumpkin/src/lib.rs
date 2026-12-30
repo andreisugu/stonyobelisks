@@ -149,7 +149,7 @@ impl Plugin for StonyWaystonesPlugin {
                 runtime: runtime.clone(),
             },
             EventPriority::Normal,
-            false,
+            true,
         );
         context.register_event_handler::<pumpkin_plugin_api::events::CraftItemEvent, _>(
             events::OnCraftItem {
@@ -204,6 +204,13 @@ impl Plugin for StonyWaystonesPlugin {
         );
         context.register_event_handler::<pumpkin_plugin_api::events::EntityDamageEvent, _>(
             events::OnEntityDamage {
+                runtime: runtime.clone(),
+            },
+            EventPriority::Normal,
+            false,
+        );
+        context.register_event_handler::<pumpkin_plugin_api::events::EntityPickupItemEvent, _>(
+            events::OnEntityPickupItem {
                 runtime: runtime.clone(),
             },
             EventPriority::Normal,

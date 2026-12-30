@@ -279,6 +279,24 @@ impl WaystoneService {
         Ok(())
     }
 
+    /// Marks a player's one-time recipe discovery notification as delivered.
+    ///
+    /// Returns `Ok(true)` only the very first time for this player.
+    pub fn mark_recipes_discovered(&mut self, uuid: Uuid, username: &str) -> Result<bool> {
+        let profile = self
+            .snapshot
+            .players
+            .entry(uuid)
+            .or_insert_with(|| PlayerProfile::new(uuid, username));
+        profile.username = username.to_owned();
+        if profile.recipes_discovered {
+            return Ok(false);
+        }
+        profile.recipes_discovered = true;
+        self.commit()?;
+        Ok(true)
+    }
+
     /// Checks whether `world` is blacklisted in configuration.
     #[must_use]
     pub fn is_dimension_blacklisted(&self, world: &str) -> bool {

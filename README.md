@@ -21,8 +21,9 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
   - **Warp Plate (8 variants)** — placeable pressure plate (`blackstone`, `stone`, `gold`, `iron`, `oak`, `spruce`, `crimson`, `warped`) with a floating `TextDisplay` hologram (`→ <Waystone>` or `Unlinked`). Sneak + right-click to link to any Waystone; step on it to warp automatically.
 - **Toggleable Floating Holograms:** Toggle Waystone and Warp Plate holograms globally (`general.display_nameplates` / `general.display_warp_plate_nameplates` in `config.toml`), per-monument/per-plate in the Chest GUI (`glow_ink_sac` / `ink_sac` in slot `34`), in the Bedrock `CustomForm`, or via `/sws hologram "<name>" <on|off>`.
 - **Dual Native UI:**
-  - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle).
-  - **Bedrock Edition:** Native `SimpleForm` destination picker and `CustomForm` Waystone editor.
+  - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle), plus `/sws recipes` interactive 3×3 recipe viewer.
+  - **Bedrock Edition:** Native `SimpleForm` destination picker (with Warp Plate hologram toggle), `CustomForm` Waystone editor (including custom GUI icon), `SimpleForm` recipe viewer, and automatic crafting component reconciliation.
+- **One-Time Recipe Discovery:** Picking up core crafting ingredients (`lodestone`, `amethyst_shard`, `ender_eye`, `ender_pearl`) triggers a one-time chime and message pointing players to `/sws recipes`, and all shaped recipes enable `show_notification(true)` in the recipe book.
 - **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels).
 
 ## Commands (`/waystones`, `/sws`, `/waystone`, `/stonywaystones`)
@@ -30,6 +31,7 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 | Command | Description |
 | :--- | :--- |
 | `/sws help [1\|2]` | Show paginated command help |
+| `/sws recipes` | Browse all 24 crafting recipes in an interactive Chest GUI / Bedrock Form |
 | `/sws menu` | Open the Waystones Chest GUI / Bedrock Form |
 | `/sws list [page]` | List visible Waystones in chat |
 | `/sws warp <name>` | Teleport to a visible Waystone |

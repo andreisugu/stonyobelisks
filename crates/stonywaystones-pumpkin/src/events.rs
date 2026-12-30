@@ -3,22 +3,26 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pumpkin_plugin_api::common::{GameMode, Hand, Position};
+use pumpkin_plugin_api::common::{ClickType, GameMode, Hand, Position};
 use pumpkin_plugin_api::events::{
     BedrockFormResponseEvent, BlockBreakEvent, BlockDestroyEvent, BlockPlaceEvent, CraftItemEvent,
-    EntityDamageEvent, EntityExplodeEvent, EventHandler, EventRef, InventoryClickEvent,
-    InventoryCloseEvent, InventoryOpenEvent, PacketReceivedEvent, PlayerChatEvent,
-    PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent,
+    EntityDamageEvent, EntityExplodeEvent, EntityPickupItemEvent, EventHandler, EventRef,
+    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, PacketReceivedEvent,
+    PlayerChatEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent,
 };
 use pumpkin_plugin_api::events_wit::{InteractAction, ServerboundPacket};
+use pumpkin_plugin_api::host::sounds::{Sound, SoundCategory};
 use pumpkin_plugin_api::java_packets::ServerboundPacket as JavaServerboundPacket;
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::{Server, scheduler};
 use stonywaystones_core::recipes::{
-    compute_missing_items, is_candidate_output, match_crafted_recipe, qualify_item_id,
+    compute_missing_items, deduct_ingredients, is_candidate_output, is_discovery_trigger_item,
+    match_crafted_recipe, qualify_item_id, ratchet_baseline, reconcile_crafted_output,
 };
-use stonywaystones_core::{BlockCoord, DimensionPos, PlaceCheck, TravelItemKind};
+use stonywaystones_core::{
+    BlockCoord, DimensionPos, PlaceCheck, TravelItemKind, WarpPlateVariant, WaystoneVariant,
+};
 use uuid::Uuid;
 
 use crate::items;
@@ -926,7 +930,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
     }
 }
 
-/// Routes Chest GUI clicks and blocks all item movement while our GUI is active.
+/// Routes Chest GUI clicks, guards Crafting Table drops/baselines, and blocks item movement while our GUI is active.
 pub struct OnInventoryClick {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -938,11 +942,62 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
         if ui::handle_gui_click(&self.runtime, &ev.player, ev.raw_slot, ev.click_type).await {
             ev.cancelled = true;
             let _ = event.set(ev);
+            return;
+        }
+        if ev.cancelled || ev.window_type != Some(Screen::Crafting) {
+            return;
+        }
+        let player_uuid = Runtime::uuid_of(&ev.player);
+        let (now_counts, _, _, _) = snapshot_plain_inventory(&ev.player).await;
+        let baseline = {
+            let Ok(mut map) = self.runtime.crafting_sessions.lock() else {
+                return;
+            };
+            let session = map.entry(player_uuid).or_insert_with(|| CraftingSession {
+                baseline_plain: now_counts.clone(),
+                last_plain: now_counts.clone(),
+                is_bedrock: ev.player.as_bedrock().is_some(),
+                java_pending_upgrades: 0,
+            });
+            ratchet_baseline(&mut session.baseline_plain, &now_counts);
+            session.last_plain = now_counts.clone();
+            session.baseline_plain.clone()
+        };
+
+        // Block pressing Q / Ctrl+Q on a Crafting Table result slot when it matches a
+        // StonyWaystones recipe so players never accidentally drop an un-upgraded plain block.
+        if ev.raw_slot == 0
+            && matches!(ev.click_type, ClickType::Drop | ClickType::ControlDrop)
+            && let Some(ref clicked) = ev.clicked_item
+        {
+            let out_id = qualify_item_id(&clicked.get_registry_key().await);
+            if is_candidate_output(&out_id) {
+                let missing = compute_missing_items(&baseline, &now_counts);
+                let recipes_cfg = self
+                    .runtime
+                    .service
+                    .lock()
+                    .map(|s| s.config().recipes.clone())
+                    .ok();
+                if let Some(cfg) = recipes_cfg
+                    && match_crafted_recipe(&out_id, &missing, &cfg).is_some()
+                {
+                    Runtime::send_player(
+                        &ev.player,
+                        "&6[SW]&r &7Left-click or Shift-click to craft StonyWaystones items.",
+                    );
+                    ev.cancelled = true;
+                    let _ = event.set(ev);
+                }
+            }
         }
     }
 }
 
 /// Snapshot of plain (untagged) items in a player's main inventory + cursor.
+///
+/// Checks the item's registry key FIRST and only calls `items::identify_item` for candidate
+/// StonyWaystones output materials, avoiding ~100 redundant async WIT calls per table open.
 async fn snapshot_plain_inventory(
     player: &Player,
 ) -> (HashMap<String, u32>, Vec<u32>, u32, String) {
@@ -953,8 +1008,10 @@ async fn snapshot_plain_inventory(
     let mut slot_counts: Vec<u32> = Vec::with_capacity(all.len());
     for entry in all {
         if let Some(stack) = entry {
-            if items::identify_item(&stack).await.is_none() {
-                let id = qualify_item_id(&stack.get_registry_key().await);
+            let id = qualify_item_id(&stack.get_registry_key().await);
+            let is_plain =
+                !is_candidate_output(&id) || items::identify_item(&stack).await.is_none();
+            if is_plain {
                 let c = u32::from(stack.get_count().await);
                 *counts.entry(id).or_insert(0) += c;
                 slot_counts.push(c);
@@ -966,13 +1023,19 @@ async fn snapshot_plain_inventory(
         }
     }
     let (cursor_plain, cursor_id) = match inv.get_cursor_item() {
-        Some(stack) if items::identify_item(&stack).await.is_none() => {
+        Some(stack) => {
             let id = qualify_item_id(&stack.get_registry_key().await);
-            let c = u32::from(stack.get_count().await);
-            *counts.entry(id.clone()).or_insert(0) += c;
-            (c, id)
+            let is_plain =
+                !is_candidate_output(&id) || items::identify_item(&stack).await.is_none();
+            if is_plain {
+                let c = u32::from(stack.get_count().await);
+                *counts.entry(id.clone()).or_insert(0) += c;
+                (c, id)
+            } else {
+                (0, String::new())
+            }
         }
-        _ => (0, String::new()),
+        None => (0, String::new()),
     };
     (counts, slot_counts, cursor_plain, cursor_id)
 }
@@ -993,9 +1056,164 @@ impl EventHandler<InventoryOpenEvent> for OnInventoryOpen {
         }
         let player_uuid = Runtime::uuid_of(&ev.player);
         let (baseline_plain, _, _, _) = snapshot_plain_inventory(&ev.player).await;
+        let is_bedrock = ev.player.as_bedrock().is_some();
         if let Ok(mut map) = self.runtime.crafting_sessions.lock() {
-            map.insert(player_uuid, CraftingSession { baseline_plain });
+            map.insert(
+                player_uuid,
+                CraftingSession {
+                    last_plain: baseline_plain.clone(),
+                    baseline_plain,
+                    is_bedrock,
+                    java_pending_upgrades: 0,
+                },
+            );
         }
+    }
+}
+
+/// Reconciles plain candidate output items gained inside an active `CraftingSession`
+/// (used for Bedrock crafting where PumpkinMC does not fire `CraftItemEvent`, and as a
+/// synchronous fast-close safety net for Java clients).
+pub async fn reconcile_crafting_session(runtime: &Runtime, player: &Player) {
+    let player_uuid = Runtime::uuid_of(player);
+    let (baseline, last_plain, has_pending_java) = {
+        let Ok(map) = runtime.crafting_sessions.lock() else {
+            return;
+        };
+        let Some(s) = map.get(&player_uuid) else {
+            return;
+        };
+        (
+            s.baseline_plain.clone(),
+            s.last_plain.clone(),
+            s.java_pending_upgrades > 0,
+        )
+    };
+    if has_pending_java {
+        return;
+    }
+
+    let (now_counts, _, cursor_plain, cursor_id) = snapshot_plain_inventory(player).await;
+    let mut gained_plain: HashMap<String, u32> = HashMap::new();
+    for (id, &now_c) in &now_counts {
+        if !is_candidate_output(id) {
+            continue;
+        }
+        let prev_c = last_plain.get(id).copied().unwrap_or(0);
+        if now_c > prev_c {
+            gained_plain.insert(id.clone(), now_c - prev_c);
+        }
+    }
+
+    // Also ratchet non-candidate ingredients upward if gained while the table is open.
+    if gained_plain.is_empty() {
+        if let Ok(mut map) = runtime.crafting_sessions.lock()
+            && let Some(s) = map.get_mut(&player_uuid)
+        {
+            ratchet_baseline(&mut s.baseline_plain, &now_counts);
+            s.last_plain = now_counts;
+        }
+        return;
+    }
+
+    // Subtract newly gained plain output counts before computing `missing` so self-ingredient
+    // recipes (Paper -> Scroll, Lodestone -> Andesite, Amethyst -> Warp Stone, Mossy -> Mossy)
+    // match accurately.
+    let mut effective_current = now_counts.clone();
+    for (id, &gained) in &gained_plain {
+        if let Some(entry) = effective_current.get_mut(id) {
+            *entry = entry.saturating_sub(gained);
+        }
+    }
+
+    let Some(recipes_cfg) = runtime
+        .service
+        .lock()
+        .ok()
+        .map(|s| s.config().recipes.clone())
+    else {
+        return;
+    };
+    let Some((spec, crafts)) =
+        reconcile_crafted_output(&baseline, &effective_current, &gained_plain, &recipes_cfg)
+    else {
+        if let Ok(mut map) = runtime.crafting_sessions.lock()
+            && let Some(s) = map.get_mut(&player_uuid)
+        {
+            ratchet_baseline(&mut s.baseline_plain, &now_counts);
+            s.last_plain = now_counts;
+        }
+        return;
+    };
+
+    let out_id = spec.base_item_id;
+    let gained = gained_plain.get(out_id).copied().unwrap_or(0);
+    if gained == 0 {
+        return;
+    }
+
+    let inv = player.get_inventory();
+    let generic = inv.as_inventory();
+    let mut remaining = gained;
+
+    if cursor_id == out_id && cursor_plain > 0 {
+        let take = cursor_plain.min(remaining);
+        if take >= cursor_plain {
+            inv.set_cursor_item(None).await;
+        } else if let Some(cur) = inv.get_cursor_item() {
+            cur.set_count((cursor_plain - take) as u8).await;
+            inv.set_cursor_item(Some(cur)).await;
+        }
+        remaining -= take;
+    }
+
+    if remaining > 0 {
+        let all = generic.get_all_items();
+        for (idx, entry) in all.into_iter().enumerate() {
+            if remaining == 0 {
+                break;
+            }
+            let Some(stack) = entry else { continue };
+            let id = qualify_item_id(&stack.get_registry_key().await);
+            if id != out_id || items::identify_item(&stack).await.is_some() {
+                continue;
+            }
+            let cur_c = u32::from(stack.get_count().await);
+            let take = cur_c.min(remaining);
+            if take >= cur_c {
+                generic.set_item(idx as u32, None).await;
+            } else {
+                let new_stack =
+                    pumpkin_plugin_api::item_stack::ItemStack::new(out_id, (cur_c - take) as u8);
+                generic.set_item(idx as u32, Some(new_stack)).await;
+            }
+            remaining -= take;
+        }
+    }
+
+    let upgraded_total = gained.saturating_sub(remaining);
+    if upgraded_total > 0 {
+        let max_stack = match spec.kind {
+            TravelItemKind::WarpStone => 1u32,
+            _ => 64u32,
+        };
+        let mut left = upgraded_total;
+        while left > 0 {
+            let chunk = left.min(max_stack);
+            left -= chunk;
+            let _ = inv
+                .give_item(items::build_item(spec.kind, chunk as u8).await, true)
+                .await;
+        }
+        inv.sync();
+    }
+
+    let (updated_plain, _, _, _) = snapshot_plain_inventory(player).await;
+    if let Ok(mut map) = runtime.crafting_sessions.lock()
+        && let Some(s) = map.get_mut(&player_uuid)
+    {
+        deduct_ingredients(&mut s.baseline_plain, &spec, crafts);
+        s.last_plain = updated_plain;
     }
 }
 
@@ -1059,6 +1277,11 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
         }
 
         let rt = self.runtime.clone();
+        if let Ok(mut map) = rt.crafting_sessions.lock()
+            && let Some(session) = map.get_mut(&player_uuid)
+        {
+            session.java_pending_upgrades = session.java_pending_upgrades.saturating_add(1);
+        }
         let wit_id = monument::to_wit_uuid(player_uuid);
         scheduler::schedule_delayed_task(1, move |server| async move {
             let Some(p) = server.get_player_by_uuid(wit_id) else {
@@ -1072,10 +1295,10 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
 
             for (idx, entry) in generic.get_all_items().into_iter().enumerate() {
                 let Some(stack) = entry else { continue };
-                if items::identify_item(&stack).await.is_some() {
+                if qualify_item_id(&stack.get_registry_key().await) != out_id {
                     continue;
                 }
-                if qualify_item_id(&stack.get_registry_key().await) != out_id {
+                if items::identify_item(&stack).await.is_some() {
                     continue;
                 }
                 let c = u32::from(stack.get_count().await);
@@ -1089,8 +1312,8 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
 
             let after_cursor_out = match inv.get_cursor_item() {
                 Some(ref stack)
-                    if items::identify_item(stack).await.is_none()
-                        && qualify_item_id(&stack.get_registry_key().await) == out_id =>
+                    if qualify_item_id(&stack.get_registry_key().await) == out_id
+                        && items::identify_item(stack).await.is_none() =>
                 {
                     u32::from(stack.get_count().await)
                 }
@@ -1099,6 +1322,11 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
             after_total += after_cursor_out;
 
             if after_total <= before_total {
+                if let Ok(mut map) = rt.crafting_sessions.lock()
+                    && let Some(session) = map.get_mut(&player_uuid)
+                {
+                    session.java_pending_upgrades = session.java_pending_upgrades.saturating_sub(1);
+                }
                 return;
             }
             let gained = after_total - before_total;
@@ -1201,15 +1429,13 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
 
             // Deduct consumed ingredients from baseline so subsequent crafts in the same
             // open Crafting Table continue matching accurately.
+            let (updated_plain, _, _, _) = snapshot_plain_inventory(&p).await;
             if let Ok(mut map) = rt.crafting_sessions.lock()
                 && let Some(session) = map.get_mut(&player_uuid)
             {
-                for (ing_id, per_craft) in &spec.ingredients {
-                    let total_used = per_craft.saturating_mul(crafts);
-                    if let Some(entry) = session.baseline_plain.get_mut(*ing_id) {
-                        *entry = entry.saturating_sub(total_used);
-                    }
-                }
+                deduct_ingredients(&mut session.baseline_plain, &spec, crafts);
+                session.last_plain = updated_plain;
+                session.java_pending_upgrades = session.java_pending_upgrades.saturating_sub(1);
             }
         });
     }
@@ -1225,6 +1451,9 @@ impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
         let Ok(ev) = event.get() else { return };
         let player_uuid = Runtime::uuid_of(&ev.player);
+        // Reconcile any newly crafted plain StonyWaystones outputs synchronously before dropping
+        // the crafting session (handles Bedrock clients and Java fast-Esc closes).
+        reconcile_crafting_session(&self.runtime, &ev.player).await;
         if let Ok(mut crafting) = self.runtime.crafting_sessions.lock() {
             crafting.remove(&player_uuid);
         }
@@ -1521,6 +1750,92 @@ impl EventHandler<EntityDamageEvent> for OnEntityDamage {
                 }
                 break;
             }
+        }
+    }
+}
+
+/// Sends a one-time recipe discovery message when a player picks up a core StonyWaystones ingredient
+/// (or a Waystone/Warp Plate base block while already carrying a tagged item).
+pub struct OnEntityPickupItem {
+    /// Shared runtime.
+    pub runtime: Arc<Runtime>,
+}
+
+fn is_monument_or_plate_material(item_id: &str) -> bool {
+    let q = qualify_item_id(item_id);
+    WaystoneVariant::ALL
+        .iter()
+        .any(|v| v.item_material() == q || v.base_block() == q)
+        || WarpPlateVariant::ALL
+            .iter()
+            .any(|v| v.item_material() == q || v.block_id() == q)
+}
+
+async fn player_holds_tagged_item(player: &Player) -> bool {
+    let inv = player.get_inventory();
+    for slot in [inv.get_main_hand(), inv.get_off_hand()]
+        .into_iter()
+        .flatten()
+    {
+        let id = qualify_item_id(&slot.get_registry_key().await);
+        if is_candidate_output(&id) && items::identify_item(&slot).await.is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+impl EventHandler<EntityPickupItemEvent> for OnEntityPickupItem {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityPickupItemEvent>) {
+        let Ok(ev) = event.get() else { return };
+        if ev.cancelled {
+            return;
+        }
+        let Some(player) = server
+            .get_all_players()
+            .into_iter()
+            .find(|p| p.as_entity().get_id() as i32 == ev.entity_id)
+        else {
+            return;
+        };
+        let uuid = Runtime::uuid_of(&player);
+        let already_discovered = self
+            .runtime
+            .service
+            .lock()
+            .ok()
+            .and_then(|s| s.player_profile(uuid).map(|p| p.recipes_discovered))
+            .unwrap_or(false);
+        if already_discovered {
+            return;
+        }
+        let should_trigger = is_discovery_trigger_item(&ev.item_name)
+            || (is_monument_or_plate_material(&ev.item_name)
+                && player_holds_tagged_item(&player).await);
+        if !should_trigger {
+            return;
+        }
+        let name = player.get_name();
+        let newly_discovered = self
+            .runtime
+            .service
+            .lock()
+            .ok()
+            .and_then(|mut s| s.mark_recipes_discovered(uuid, &name).ok())
+            .unwrap_or(false);
+        if newly_discovered {
+            let pos = player.get_position();
+            player.play_sound_at(
+                pos,
+                Sound::BlockAmethystBlockChime,
+                SoundCategory::Players,
+                0.7,
+                1.25,
+            );
+            Runtime::send_player(
+                &player,
+                "&6[SW]&r &aNew StonyWaystones recipes discovered! &7Craft them in a Crafting Table or run &b/sws recipes&7 to view every recipe.",
+            );
         }
     }
 }

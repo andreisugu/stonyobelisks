@@ -11,9 +11,13 @@ use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::scheduler;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::world::BlockFlags;
-use stonywaystones_core::{BlockCoord, Visibility, WarpPlate, Waystone, WaystoneService};
+use stonywaystones_core::{
+    BlockCoord, TravelItemKind, Visibility, WarpPlate, WarpPlateVariant, Waystone, WaystoneService,
+    WaystoneVariant,
+};
 use uuid::Uuid;
 
+use crate::items;
 use crate::monument;
 use crate::runtime::{
     BedrockFormKind, BedrockSession, GuiSession, Runtime, SignPrompt, SignPromptAction,
@@ -41,6 +45,337 @@ pub const SLOT_SHARE: u32 = 33;
 pub const SLOT_HOLOGRAM: u32 = 34;
 /// Next page button slot.
 pub const SLOT_NEXT: u32 = 35;
+
+/// Total number of recipe pages in `/sws recipes`.
+pub const RECIPE_TOTAL_PAGES: usize = 6;
+
+/// Opens the interactive StonyWaystones recipe viewer (`Java` 4-row Chest GUI / `Bedrock` SimpleForm).
+pub async fn open_recipes_menu(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    page: usize,
+    variant_idx: usize,
+) {
+    if player.as_bedrock().is_some() {
+        open_bedrock_recipes_form(runtime, player).await;
+    } else {
+        open_java_recipes_gui(runtime, player, page, variant_idx).await;
+    }
+}
+
+/// Opens the read-only 4-row Chest GUI displaying real 3x3 recipes for all StonyWaystones items.
+pub async fn open_java_recipes_gui(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    page: usize,
+    variant_idx: usize,
+) {
+    let player_uuid = Runtime::uuid_of(player);
+    runtime.clear_sign_prompt(player).await;
+    let page = page.clamp(1, RECIPE_TOTAL_PAGES);
+
+    let (title, recipe_label, is_shaped, grid, output_kind, yield_count, cycle_info) = match page {
+        1 => {
+            let v_idx = variant_idx % WaystoneVariant::ALL.len();
+            let v = WaystoneVariant::ALL[v_idx];
+            let base = v.craft_ingredient();
+            let grid: [Option<&str>; 9] = [
+                None,
+                Some("minecraft:amethyst_shard"),
+                None,
+                Some("minecraft:ender_eye"),
+                Some("minecraft:lodestone"),
+                Some("minecraft:ender_eye"),
+                Some(base),
+                Some(base),
+                Some(base),
+            ];
+            (
+                format!("&8&lRecipes: Waystones &8({page}/{RECIPE_TOTAL_PAGES})"),
+                format!("&b{}", v.display_name()),
+                true,
+                grid,
+                TravelItemKind::Waystone(v),
+                1u8,
+                Some((v_idx, WaystoneVariant::ALL.len(), v.key())),
+            )
+        }
+        2 => {
+            let v_idx = variant_idx % WarpPlateVariant::ALL.len();
+            let v = WarpPlateVariant::ALL[v_idx];
+            let base = v.craft_ingredient();
+            let grid: [Option<&str>; 9] = [
+                None,
+                Some("minecraft:amethyst_shard"),
+                None,
+                Some(base),
+                Some("minecraft:ender_pearl"),
+                Some(base),
+                Some(base),
+                Some(base),
+                Some(base),
+            ];
+            (
+                format!("&8&lRecipes: Warp Plates &8({page}/{RECIPE_TOTAL_PAGES})"),
+                format!("&d{}", v.display_name()),
+                true,
+                grid,
+                TravelItemKind::WarpPlate(v),
+                1u8,
+                Some((v_idx, WarpPlateVariant::ALL.len(), v.key())),
+            )
+        }
+        3 => (
+            format!("&8&lRecipes: Warp Stone &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&dWarp Stone".to_owned(),
+            true,
+            [
+                None,
+                Some("minecraft:amethyst_shard"),
+                None,
+                Some("minecraft:amethyst_shard"),
+                Some("minecraft:ender_eye"),
+                Some("minecraft:amethyst_shard"),
+                None,
+                Some("minecraft:diamond"),
+                None,
+            ],
+            TravelItemKind::WarpStone,
+            1u8,
+            None,
+        ),
+        4 => (
+            format!("&8&lRecipes: Warp Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&eWarp Scroll (x3)".to_owned(),
+            true,
+            [
+                Some("minecraft:gold_nugget"),
+                Some("minecraft:amethyst_shard"),
+                Some("minecraft:gold_nugget"),
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                None,
+                Some("minecraft:ender_pearl"),
+                None,
+            ],
+            TravelItemKind::WarpScroll,
+            3u8,
+            None,
+        ),
+        5 => (
+            format!("&8&lRecipes: Return Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&aReturn Scroll (x3)".to_owned(),
+            false,
+            [
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                Some("minecraft:ender_pearl"),
+                Some("minecraft:compass"),
+                None,
+                None,
+                None,
+                None,
+            ],
+            TravelItemKind::ReturnScroll,
+            3u8,
+            None,
+        ),
+        _ => (
+            format!("&8&lRecipes: Bound Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&bBound Scroll (x3)".to_owned(),
+            false,
+            [
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                Some("minecraft:paper"),
+                Some("minecraft:ender_pearl"),
+                Some("minecraft:amethyst_shard"),
+                Some("minecraft:lapis_lazuli"),
+                None,
+                None,
+                None,
+            ],
+            TravelItemKind::BoundScroll,
+            3u8,
+            None,
+        ),
+    };
+
+    let gui = Gui::new(
+        Screen::Generic9x4,
+        TextComponent::from_legacy_string_with_code(&title, '&'),
+    );
+    gui.set_allow_grab_items(false).await;
+    gui.set_allow_put_items(false).await;
+
+    for slot in 0..36 {
+        let filler = build_button("minecraft:gray_stained_glass_pane", "&8 ", &[]).await;
+        gui.set_item(slot, filler).await;
+    }
+
+    const GRID_SLOTS: [u32; 9] = [1, 2, 3, 10, 11, 12, 19, 20, 21];
+    for (slot, maybe_item) in GRID_SLOTS.into_iter().zip(grid) {
+        if let Some(mat) = maybe_item {
+            gui.set_item(slot, ItemStack::new(mat, 1)).await;
+        } else {
+            let empty =
+                build_button("minecraft:light_gray_stained_glass_pane", "&8Empty", &[]).await;
+            gui.set_item(slot, empty).await;
+        }
+    }
+
+    let kind_label = if is_shaped {
+        "&7Pattern: &aShaped (3×3)"
+    } else {
+        "&7Pattern: &eShapeless (any slots)"
+    };
+    let indicator = build_button(
+        "minecraft:crafting_table",
+        &recipe_label,
+        &[
+            kind_label,
+            "&7Craft this in a real Crafting Table.",
+            "&7Tip: Left-click or Shift-click the result!",
+        ],
+    )
+    .await;
+    gui.set_item(14, indicator).await;
+
+    let output_item = items::build_item(output_kind, yield_count).await;
+    gui.set_item(15, output_item).await;
+
+    if page > 1 {
+        let prev = build_button(
+            "minecraft:arrow",
+            "&b◀ Previous Recipe",
+            &[&format!("&7Go to recipe {}/{RECIPE_TOTAL_PAGES}", page - 1)],
+        )
+        .await;
+        gui.set_item(SLOT_PREV, prev).await;
+    }
+    if page < RECIPE_TOTAL_PAGES {
+        let next = build_button(
+            "minecraft:arrow",
+            "&bNext Recipe ▶",
+            &[&format!("&7Go to recipe {}/{RECIPE_TOTAL_PAGES}", page + 1)],
+        )
+        .await;
+        gui.set_item(SLOT_NEXT, next).await;
+    }
+
+    let stored_var_idx = cycle_info.map(|(i, _, _)| i).unwrap_or(0);
+    let info_item = if let Some((idx, total, key)) = cycle_info {
+        build_button(
+            "minecraft:compass",
+            &format!("&eCycle Variant &7({}/{total})", idx + 1),
+            &[
+                &format!("&7Current: &f{key}"),
+                "&eClick to preview the next variant!",
+            ],
+        )
+        .await
+    } else {
+        build_button(
+            "minecraft:book",
+            &format!("&6Recipe {page}/{RECIPE_TOTAL_PAGES}"),
+            &[&recipe_label, "&7Use arrows to browse all 6 recipe groups."],
+        )
+        .await
+    };
+    gui.set_item(SLOT_INFO, info_item).await;
+
+    let new_session = GuiSession {
+        source_waystone: None,
+        linking_plate: None,
+        used_warp_stone: false,
+        used_warp_scroll: false,
+        page,
+        total_pages: RECIPE_TOTAL_PAGES,
+        slot_targets: Vec::new(),
+        can_manage_source: false,
+        can_edit_visibility: false,
+        can_edit_protection: false,
+        can_edit_share: false,
+        recipe_view: Some((page, stored_var_idx)),
+    };
+
+    if let Ok(mut opening) = runtime.opening_gui.lock() {
+        opening.insert(player_uuid);
+    }
+    if let Ok(mut guis) = runtime.guis.lock() {
+        guis.insert(player_uuid, new_session.clone());
+    }
+    let inv = player.get_inventory();
+    if let Some(carried) = inv.get_cursor_item() {
+        inv.set_cursor_item(None).await;
+        let _ = inv.give_item(carried, true).await;
+    }
+    player.open_gui(gui).await;
+    inv.set_cursor_item(None).await;
+    if let Ok(mut guis) = runtime.guis.lock() {
+        guis.insert(player_uuid, new_session);
+    }
+    if let Ok(mut opening) = runtime.opening_gui.lock() {
+        opening.remove(&player_uuid);
+    }
+}
+
+/// Opens a native Bedrock `SimpleForm` summarizing all 6 StonyWaystones recipe groups.
+async fn open_bedrock_recipes_form(runtime: &Arc<Runtime>, player: &Player) {
+    let Some(bedrock) = player.as_bedrock() else {
+        return;
+    };
+    let form = SimpleFormBuilder::new(
+        TextComponent::text("StonyWaystones Recipes"),
+        TextComponent::text(
+            "Craft these in a Crafting Table (all variants show in the recipe book):",
+        ),
+    )
+    .button(
+        TextComponent::text(
+            "Waystones (12 Variants)\nShaped: Amethyst / Eye+Lodestone+Eye / 3x Base",
+        ),
+        None,
+    )
+    .button(
+        TextComponent::text(
+            "Warp Plates (8 Variants)\nShaped: Amethyst / Base+Pearl+Base / 3x Base",
+        ),
+        None,
+    )
+    .button(
+        TextComponent::text(
+            "Warp Stone (Reusable)\nShaped: Amethyst / Amethyst+Eye+Amethyst / Diamond",
+        ),
+        None,
+    )
+    .button(
+        TextComponent::text("Warp Scroll (x3)\nShaped: Gold+Amethyst+Gold / 3x Paper / Pearl"),
+        None,
+    )
+    .button(
+        TextComponent::text("Return Scroll (x3)\nShapeless: 3x Paper + Pearl + Compass"),
+        None,
+    )
+    .button(
+        TextComponent::text("Bound Scroll (x3)\nShapeless: 3x Paper + Pearl + Amethyst + Lapis"),
+        None,
+    )
+    .build();
+
+    let form_id = bedrock.open_form(form).await;
+    if let Ok(mut forms) = runtime.bedrock_forms.lock() {
+        forms.insert(
+            form_id,
+            BedrockSession {
+                player_uuid: Runtime::uuid_of(player),
+                kind: BedrockFormKind::RecipeViewer,
+            },
+        );
+    }
+}
 
 /// Opens the best native UI for `player` (Bedrock Form for Bedrock clients, Chest GUI for Java clients).
 pub async fn open_waystone_menu(
@@ -366,6 +701,7 @@ pub async fn open_java_chest_gui(
         can_edit_visibility,
         can_edit_protection,
         can_edit_share,
+        recipe_view: None,
     };
 
     // Guard against `OnInventoryClose` fired by replacing an already-open screen:
@@ -413,6 +749,28 @@ pub async fn handle_gui_click(
     let Some(session) = session else {
         return false;
     };
+
+    if let Some((recipe_page, var_idx)) = session.recipe_view {
+        if !(0..36).contains(&raw_slot) {
+            return true;
+        }
+        if click_type != ClickType::Left {
+            return true;
+        }
+        match raw_slot as u32 {
+            SLOT_PREV if recipe_page > 1 => {
+                open_java_recipes_gui(runtime, player, recipe_page - 1, 0).await;
+            }
+            SLOT_NEXT if recipe_page < RECIPE_TOTAL_PAGES => {
+                open_java_recipes_gui(runtime, player, recipe_page + 1, 0).await;
+            }
+            SLOT_INFO if recipe_page == 1 || recipe_page == 2 => {
+                open_java_recipes_gui(runtime, player, recipe_page, var_idx.wrapping_add(1)).await;
+            }
+            _ => {}
+        }
+        return true;
+    }
 
     if raw_slot < 0 {
         return true;
@@ -1071,7 +1429,15 @@ async fn open_bedrock_waystone_form(
         origin_pos.2.floor() as i32,
     );
 
-    let (visible, source_ws, can_manage, show_coords, xp_costs) = {
+    let (
+        visible,
+        source_ws,
+        linking_plate_obj,
+        can_manage,
+        can_manage_plate,
+        show_coords,
+        xp_costs,
+    ) = {
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
@@ -1083,9 +1449,13 @@ async fn open_bedrock_waystone_form(
             false,
         );
         let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
+        let plate_obj = linking_plate.and_then(|id| svc.get_warp_plate(id).cloned());
         let can_manage = src
             .as_ref()
             .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
+        let can_manage_plate = plate_obj
+            .as_ref()
+            .is_some_and(|p| svc.can_edit_plate(p, player_uuid, is_manager));
         let costs: Vec<u32> = visible
             .iter()
             .map(|w| {
@@ -1099,7 +1469,9 @@ async fn open_bedrock_waystone_form(
         (
             visible,
             src,
+            plate_obj,
             can_manage,
+            can_manage_plate,
             svc.config().general.show_coordinates_in_gui,
             costs,
         )
@@ -1147,6 +1519,18 @@ async fn open_bedrock_waystone_form(
         form = form.button(TextComponent::text("Manage This Waystone"), None);
     }
 
+    let has_plate_hologram_button = linking_plate_obj.is_some() && can_manage_plate;
+    if let Some(ref plate) = linking_plate_obj
+        && has_plate_hologram_button
+    {
+        let label = if plate.show_hologram {
+            "Toggle Hologram (Shown)"
+        } else {
+            "Toggle Hologram (Hidden)"
+        };
+        form = form.button(TextComponent::text(label), None);
+    }
+
     let form_id = bedrock.open_form(form.build()).await;
     if let Ok(mut forms) = runtime.bedrock_forms.lock() {
         forms.insert(
@@ -1160,6 +1544,7 @@ async fn open_bedrock_waystone_form(
                     used_warp_scroll,
                     targets,
                     has_manage_button,
+                    has_plate_hologram_button,
                 },
             },
         );
@@ -1228,6 +1613,11 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
             "Alice, Bob",
             ws.shared_with.join(", "),
         )
+        .input(
+            TextComponent::text("GUI Icon Item (e.g. beacon)"),
+            "minecraft:beacon",
+            ws.icon_item.clone(),
+        )
         .build();
 
     let form_id = bedrock.open_form(form).await;
@@ -1244,6 +1634,97 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
             },
         );
     }
+}
+
+/// Parsed action from a Bedrock `WaystoneList` `SimpleForm` submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BedrockListAction {
+    SelectTarget(usize),
+    OpenManage,
+    TogglePlateHologram,
+    Ignored,
+}
+
+/// Parses a Bedrock `WaystoneList` form response cleanly.
+pub(crate) fn parse_bedrock_list_action(
+    response_data: Option<String>,
+    targets_len: usize,
+    has_manage_button: bool,
+    has_plate_hologram_button: bool,
+) -> BedrockListAction {
+    let FormResponse::Simple(idx) = FormResponse::parse(response_data) else {
+        return BedrockListAction::Ignored;
+    };
+    let idx = idx as usize;
+    if idx < targets_len {
+        BedrockListAction::SelectTarget(idx)
+    } else if has_manage_button && idx == targets_len {
+        BedrockListAction::OpenManage
+    } else if has_plate_hologram_button && idx == targets_len {
+        BedrockListAction::TogglePlateHologram
+    } else {
+        BedrockListAction::Ignored
+    }
+}
+
+/// Parsed fields from a Bedrock `ManageWaystone` `CustomForm` submission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BedrockManageInput {
+    pub new_name: Option<String>,
+    pub visibility: Visibility,
+    pub protected: bool,
+    pub show_hologram: bool,
+    pub shared_raw: String,
+    pub icon_item: Option<String>,
+}
+
+/// Parses a Bedrock `ManageWaystone` `CustomForm` response cleanly.
+pub(crate) fn parse_bedrock_manage_form(
+    response_data: Option<String>,
+    offered_public: bool,
+) -> Option<BedrockManageInput> {
+    let FormResponse::Custom(values) = FormResponse::parse(response_data) else {
+        return None;
+    };
+    let new_name = values
+        .first()
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let visibility = if offered_public {
+        match values.get(1).and_then(|v| v.as_u64()) {
+            Some(1) => Visibility::Public,
+            Some(2) => Visibility::Private,
+            _ => Visibility::Discoverable,
+        }
+    } else {
+        match values.get(1).and_then(|v| v.as_u64()) {
+            Some(1) => Visibility::Private,
+            _ => Visibility::Discoverable,
+        }
+    };
+    let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
+    let show_hologram = values.get(3).and_then(|v| v.as_bool()).unwrap_or(true);
+    let shared_raw = values
+        .get(4)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let icon_item = values
+        .get(5)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Some(BedrockManageInput {
+        new_name,
+        visibility,
+        protected,
+        show_hologram,
+        shared_raw,
+        icon_item,
+    })
 }
 
 /// Routes a `BedrockFormResponseEvent` back to the owning `BedrockSession`.
@@ -1267,20 +1748,22 @@ pub async fn handle_bedrock_form_response(
         return;
     }
 
-    match (session.kind, FormResponse::parse(response_data)) {
-        (
-            BedrockFormKind::WaystoneList {
-                source_waystone,
-                linking_plate,
-                used_warp_stone,
-                used_warp_scroll,
-                targets,
-                has_manage_button,
-            },
-            FormResponse::Simple(idx),
-        ) => {
-            let idx = idx as usize;
-            if idx < targets.len() {
+    match session.kind {
+        BedrockFormKind::WaystoneList {
+            source_waystone,
+            linking_plate,
+            used_warp_stone,
+            used_warp_scroll,
+            targets,
+            has_manage_button,
+            has_plate_hologram_button,
+        } => match parse_bedrock_list_action(
+            response_data,
+            targets.len(),
+            has_manage_button,
+            has_plate_hologram_button,
+        ) {
+            BedrockListAction::SelectTarget(idx) => {
                 let target_id = targets[idx];
                 if let Some(plate_id) = linking_plate {
                     let is_manager = runtime.is_manager(player).await;
@@ -1324,41 +1807,69 @@ pub async fn handle_bedrock_form_response(
                         &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
-            } else if has_manage_button
-                && idx == targets.len()
-                && let Some(src_id) = source_waystone
-            {
-                open_bedrock_manage_form(runtime, player, src_id).await;
             }
-        }
-        (
-            BedrockFormKind::ManageWaystone {
-                waystone_id,
-                offered_public,
-                original_visibility_public,
-            },
-            FormResponse::Custom(values),
-        ) => {
+            BedrockListAction::OpenManage => {
+                if let Some(src_id) = source_waystone {
+                    open_bedrock_manage_form(runtime, player, src_id).await;
+                }
+            }
+            BedrockListAction::TogglePlateHologram => {
+                if let Some(plate_id) = linking_plate {
+                    let is_manager = runtime.is_manager(player).await;
+                    let updated = {
+                        let Ok(mut svc) = runtime.service.lock() else {
+                            return;
+                        };
+                        let next = svc
+                            .get_warp_plate(plate_id)
+                            .is_some_and(|p| !p.show_hologram);
+                        svc.set_warp_plate_show_hologram(
+                            plate_id,
+                            Some(player_uuid),
+                            is_manager,
+                            next,
+                        )
+                    };
+                    match updated {
+                        Ok(plate) => {
+                            refresh_warp_plate_nameplate(runtime, &plate).await;
+                            let state = if plate.show_hologram {
+                                "Shown"
+                            } else {
+                                "Hidden"
+                            };
+                            Runtime::send_player(
+                                player,
+                                &format!(
+                                    "&6[SW]&r &eWarp Plate &f{}&e hologram: &f{state}&e.",
+                                    plate.name
+                                ),
+                            );
+                        }
+                        Err(err) => Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        ),
+                    }
+                }
+            }
+            BedrockListAction::Ignored => {}
+        },
+        BedrockFormKind::ManageWaystone {
+            waystone_id,
+            offered_public,
+            original_visibility_public,
+        } => {
+            let Some(parsed) = parse_bedrock_manage_form(response_data, offered_public) else {
+                return;
+            };
             let is_manager = runtime.is_manager(player).await;
             let can_edit_vis = runtime.can_edit_visibility(player).await;
             let can_public = runtime.can_public_visibility(player).await;
             let can_edit_prot = runtime.can_edit_protection(player).await;
             let can_edit_share = runtime.can_edit_share(player).await;
-            let new_name = values.first().and_then(|v| v.as_str()).map(str::trim);
-            let vis = if offered_public {
-                match values.get(1).and_then(|v| v.as_u64()) {
-                    Some(1) => Visibility::Public,
-                    Some(2) => Visibility::Private,
-                    _ => Visibility::Discoverable,
-                }
-            } else {
-                match values.get(1).and_then(|v| v.as_u64()) {
-                    Some(1) => Visibility::Private,
-                    _ => Visibility::Discoverable,
-                }
-            };
             if can_edit_vis
-                && vis == Visibility::Public
+                && parsed.visibility == Visibility::Public
                 && !can_public
                 && !original_visibility_public
             {
@@ -1368,9 +1879,6 @@ pub async fn handle_bedrock_form_response(
                 );
                 return;
             }
-            let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
-            let show_hologram = values.get(3).and_then(|v| v.as_bool()).unwrap_or(true);
-            let shared_raw = values.get(4).and_then(|v| v.as_str()).unwrap_or("");
 
             let updated = {
                 let Ok(mut svc) = runtime.service.lock() else {
@@ -1386,9 +1894,7 @@ pub async fn handle_bedrock_form_response(
                     );
                     return;
                 }
-                if let Some(name) = new_name
-                    && !name.is_empty()
-                {
+                if let Some(ref name) = parsed.new_name {
                     let current_name = svc
                         .get_waystone(waystone_id)
                         .map(|w| w.name.clone())
@@ -1405,8 +1911,12 @@ pub async fn handle_bedrock_form_response(
                     }
                 }
                 if can_edit_vis
-                    && let Err(err) =
-                        svc.set_visibility(waystone_id, Some(player_uuid), is_manager, vis)
+                    && let Err(err) = svc.set_visibility(
+                        waystone_id,
+                        Some(player_uuid),
+                        is_manager,
+                        parsed.visibility,
+                    )
                 {
                     Runtime::send_player(
                         player,
@@ -1415,8 +1925,12 @@ pub async fn handle_bedrock_form_response(
                     return;
                 }
                 if can_edit_prot
-                    && let Err(err) =
-                        svc.set_protected(waystone_id, Some(player_uuid), is_manager, protected)
+                    && let Err(err) = svc.set_protected(
+                        waystone_id,
+                        Some(player_uuid),
+                        is_manager,
+                        parsed.protected,
+                    )
                 {
                     Runtime::send_player(
                         player,
@@ -1424,14 +1938,33 @@ pub async fn handle_bedrock_form_response(
                     );
                     return;
                 }
-                if let Err(err) =
-                    svc.set_show_hologram(waystone_id, Some(player_uuid), is_manager, show_hologram)
-                {
+                if let Err(err) = svc.set_show_hologram(
+                    waystone_id,
+                    Some(player_uuid),
+                    is_manager,
+                    parsed.show_hologram,
+                ) {
                     Runtime::send_player(
                         player,
                         &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
                     );
                     return;
+                }
+                if let Some(ref icon) = parsed.icon_item {
+                    let current_icon = svc
+                        .get_waystone(waystone_id)
+                        .map(|w| w.icon_item.clone())
+                        .unwrap_or_default();
+                    if !icon.eq_ignore_ascii_case(&current_icon)
+                        && let Err(err) =
+                            svc.set_icon(waystone_id, Some(player_uuid), is_manager, icon)
+                    {
+                        Runtime::send_player(
+                            player,
+                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        );
+                        return;
+                    }
                 }
                 if can_edit_share {
                     let existing: Vec<String> = svc
@@ -1441,7 +1974,8 @@ pub async fn handle_bedrock_form_response(
                     for old in existing {
                         let _ = svc.share_remove(waystone_id, Some(player_uuid), is_manager, &old);
                     }
-                    for entry in shared_raw
+                    for entry in parsed
+                        .shared_raw
                         .split(',')
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
@@ -1461,7 +1995,9 @@ pub async fn handle_bedrock_form_response(
                 );
             }
         }
-        _ => {}
+        BedrockFormKind::RecipeViewer => {
+            let _ = FormResponse::parse(response_data);
+        }
     }
 }
 
@@ -1644,5 +2180,78 @@ pub fn short_world_name(world: &str) -> &str {
         "minecraft:the_nether" | "world_nether" => "The Nether",
         "minecraft:the_end" | "world_the_end" => "The End",
         other => other.strip_prefix("minecraft:").unwrap_or(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BedrockListAction, BedrockManageInput, FormResponse, parse_bedrock_list_action,
+        parse_bedrock_manage_form,
+    };
+    use stonywaystones_core::Visibility;
+
+    #[test]
+    fn bedrock_list_action_handles_targets_manage_and_plate_hologram() {
+        assert_eq!(
+            parse_bedrock_list_action(Some("1".to_owned()), 3, true, false),
+            BedrockListAction::SelectTarget(1)
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("3".to_owned()), 3, true, false),
+            BedrockListAction::OpenManage
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("3".to_owned()), 3, false, true),
+            BedrockListAction::TogglePlateHologram
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("4".to_owned()), 3, false, true),
+            BedrockListAction::Ignored
+        );
+        assert_eq!(
+            parse_bedrock_list_action(None, 3, true, false),
+            BedrockListAction::Ignored
+        );
+    }
+
+    #[test]
+    fn bedrock_manage_form_parses_all_fields_including_custom_icon() {
+        let json = r#"["Starfall Spire", 1, false, true, "Alice, Bob", "minecraft:beacon"]"#;
+        let parsed = parse_bedrock_manage_form(Some(json.to_owned()), true);
+        assert_eq!(
+            parsed,
+            Some(BedrockManageInput {
+                new_name: Some("Starfall Spire".to_owned()),
+                visibility: Visibility::Public,
+                protected: false,
+                show_hologram: true,
+                shared_raw: "Alice, Bob".to_owned(),
+                icon_item: Some("minecraft:beacon".to_owned()),
+            })
+        );
+
+        let restricted = r#"["", 1, true, false, "", ""]"#;
+        let parsed_restricted = parse_bedrock_manage_form(Some(restricted.to_owned()), false);
+        assert_eq!(
+            parsed_restricted,
+            Some(BedrockManageInput {
+                new_name: None,
+                visibility: Visibility::Private,
+                protected: true,
+                show_hologram: false,
+                shared_raw: String::new(),
+                icon_item: None,
+            })
+        );
+    }
+
+    #[test]
+    fn bedrock_recipe_viewer_parses_simple_and_closed_responses() {
+        assert!(matches!(
+            FormResponse::parse(Some("0".to_owned())),
+            FormResponse::Simple(0)
+        ));
+        assert!(matches!(FormResponse::parse(None), FormResponse::Closed));
     }
 }

@@ -173,6 +173,9 @@ wait_for_log "Reloaded config\.toml and synced 0 Waystone nameplate" 10
 printf 'sws rebuild\n' >&3
 wait_for_log "Rebuilt 0 Waystone monument" 10
 
+printf 'sws recipes\n' >&3
+wait_for_log "Only players can open the interactive recipe viewer\." 10
+
 printf 'sws remove NonExistentStone\n' >&3
 wait_for_log "Waystone not found\." 10
 

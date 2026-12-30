@@ -183,6 +183,20 @@ pub fn match_crafted_recipe(
     }
 }
 
+/// Returns `true` if picking up `item_id` should trigger the one-time StonyWaystones recipe
+/// discovery notification for a player who hasn't discovered them yet.
+#[must_use]
+pub fn is_discovery_trigger_item(item_id: &str) -> bool {
+    let qualified = qualify_item_id(item_id);
+    matches!(
+        qualified.as_str(),
+        "minecraft:lodestone"
+            | "minecraft:amethyst_shard"
+            | "minecraft:ender_eye"
+            | "minecraft:ender_pearl"
+    )
+}
+
 /// Computes `baseline - current` (keeping only positive deltas).
 #[must_use]
 pub fn compute_missing_items(
@@ -197,6 +211,78 @@ pub fn compute_missing_items(
         }
     }
     missing
+}
+
+/// Ratchets `baseline` upward for all non-candidate ingredient items so newly gained,
+/// picked-up, `/give`n, or Creative-spawned ingredients while a Crafting Table is open never
+/// cause `compute_missing_items` to undercount.
+pub fn ratchet_baseline(baseline: &mut HashMap<String, u32>, current: &HashMap<String, u32>) {
+    for (id, &now_count) in current {
+        if is_candidate_output(id) {
+            continue;
+        }
+        let entry = baseline.entry(id.clone()).or_insert(0);
+        if now_count > *entry {
+            *entry = now_count;
+        }
+    }
+}
+
+/// Deducts `crafts * per_craft` for every ingredient in `spec` from `baseline`.
+pub fn deduct_ingredients(
+    baseline: &mut HashMap<String, u32>,
+    spec: &CraftedRecipeSpec,
+    crafts: u32,
+) {
+    for (ing_id, per_craft) in &spec.ingredients {
+        let total_used = per_craft.saturating_mul(crafts);
+        if let Some(entry) = baseline.get_mut(*ing_id) {
+            *entry = entry.saturating_sub(total_used);
+        }
+    }
+}
+
+/// Matches newly gained plain candidate output items against the missing-ingredient delta
+/// from `baseline` -> `current`.
+///
+/// Used both on Bedrock clients (where PumpkinMC does not fire `CraftItemEvent`) and as a
+/// synchronous fast-close safety net for Java clients closing a Crafting Table right after
+/// clicking a result slot.
+///
+/// Returns `(matched_spec, craft_count)` where `craft_count >= 1` is bounded by both the gained
+/// plain output count and the missing ingredients.
+#[must_use]
+pub fn reconcile_crafted_output(
+    baseline: &HashMap<String, u32>,
+    current: &HashMap<String, u32>,
+    gained_plain_counts: &HashMap<String, u32>,
+    cfg: &RecipesConfig,
+) -> Option<(CraftedRecipeSpec, u32)> {
+    let missing = compute_missing_items(baseline, current);
+    let mut keys: Vec<&String> = gained_plain_counts.keys().collect();
+    keys.sort();
+    for out_id in keys {
+        let gained = gained_plain_counts.get(out_id).copied().unwrap_or(0);
+        if gained == 0 || !is_candidate_output(out_id) {
+            continue;
+        }
+        let Some(spec) = match_crafted_recipe(out_id, &missing, cfg) else {
+            continue;
+        };
+        let max_affordable = spec
+            .ingredients
+            .iter()
+            .map(|(ing, need)| missing.get(*ing).copied().unwrap_or(0) / (*need).max(1))
+            .min()
+            .unwrap_or(0);
+        if max_affordable == 0 {
+            continue;
+        }
+        let yield_u32 = u32::from(spec.yield_count.max(1));
+        let crafts = (gained / yield_u32).max(1).min(max_affordable);
+        return Some((spec, crafts));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -521,5 +607,153 @@ mod tests {
             compute_missing_items(&base, &cur),
             delta(&[("minecraft:paper", 3), ("minecraft:ender_pearl", 1)])
         );
+    }
+
+    #[test]
+    fn ratchet_baseline_raises_non_candidate_ingredients_only() {
+        let mut baseline = delta(&[
+            ("minecraft:copper_block", 3),
+            ("minecraft:ender_eye", 2),
+            ("minecraft:amethyst_shard", 1),
+            ("minecraft:lodestone", 1),
+        ]);
+        let current = delta(&[
+            ("minecraft:copper_block", 9),
+            ("minecraft:ender_eye", 6),
+            // Candidate outputs must not ratchet upward (could be a freshly crafted plain item).
+            ("minecraft:amethyst_shard", 4),
+            ("minecraft:waxed_chiseled_copper", 1),
+        ]);
+        ratchet_baseline(&mut baseline, &current);
+        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(9));
+        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(6));
+        assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(1));
+        assert_eq!(
+            baseline.get("minecraft:waxed_chiseled_copper").copied(),
+            None
+        );
+    }
+
+    #[test]
+    fn consecutive_multi_variant_crafts_track_baseline_accurately() {
+        let cfg = RecipesConfig::default();
+        let mut baseline = delta(&[
+            ("minecraft:amethyst_shard", 2),
+            ("minecraft:ender_eye", 4),
+            ("minecraft:lodestone", 2),
+            ("minecraft:copper_block", 3),
+            ("minecraft:tuff", 3),
+        ]);
+
+        // Craft #1: Copper Waystone (items moved into grid).
+        let after_grid_1 = delta(&[
+            ("minecraft:amethyst_shard", 1),
+            ("minecraft:ender_eye", 2),
+            ("minecraft:lodestone", 1),
+            ("minecraft:tuff", 3),
+        ]);
+        let missing_1 = compute_missing_items(&baseline, &after_grid_1);
+        let spec_1 = match_crafted_recipe("minecraft:waxed_chiseled_copper", &missing_1, &cfg)
+            .expect("copper waystone");
+        assert_eq!(
+            spec_1.kind,
+            TravelItemKind::Waystone(WaystoneVariant::Copper)
+        );
+        deduct_ingredients(&mut baseline, &spec_1, 1);
+
+        // Craft #2: Tuff Waystone right afterward in the same open Crafting Table.
+        let after_grid_2 = delta(&[]);
+        let missing_2 = compute_missing_items(&baseline, &after_grid_2);
+        let spec_2 = match_crafted_recipe("minecraft:chiseled_tuff_bricks", &missing_2, &cfg)
+            .expect("tuff waystone");
+        assert_eq!(spec_2.kind, TravelItemKind::Waystone(WaystoneVariant::Tuff));
+        deduct_ingredients(&mut baseline, &spec_2, 1);
+
+        assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:lodestone").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:tuff").copied(), Some(0));
+    }
+
+    #[test]
+    fn shift_click_multi_craft_deducts_exact_ingredient_multiples() {
+        let cfg = RecipesConfig::default();
+        let mut baseline = delta(&[
+            ("minecraft:amethyst_shard", 3),
+            ("minecraft:ender_eye", 6),
+            ("minecraft:lodestone", 3),
+            ("minecraft:copper_block", 9),
+        ]);
+        // Player shift-crafts 2 Copper Waystones at once (2 plain output gained, 2x ingredients gone).
+        let current = delta(&[
+            ("minecraft:amethyst_shard", 1),
+            ("minecraft:ender_eye", 2),
+            ("minecraft:lodestone", 1),
+            ("minecraft:copper_block", 3),
+            ("minecraft:waxed_chiseled_copper", 2),
+        ]);
+        let gained = delta(&[("minecraft:waxed_chiseled_copper", 2)]);
+        let (spec, crafts) =
+            reconcile_crafted_output(&baseline, &current, &gained, &cfg).expect("2x copper");
+        assert_eq!(spec.kind, TravelItemKind::Waystone(WaystoneVariant::Copper));
+        assert_eq!(crafts, 2);
+        deduct_ingredients(&mut baseline, &spec, crafts);
+        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(3));
+        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(2));
+        assert_eq!(baseline.get("minecraft:lodestone").copied(), Some(1));
+        assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(1));
+    }
+
+    #[test]
+    fn reconcile_crafted_output_matches_bedrock_and_rejects_vanilla() {
+        let cfg = RecipesConfig::default();
+        // Bedrock Warp Scroll (x3)
+        let baseline = delta(&[
+            ("minecraft:gold_nugget", 4),
+            ("minecraft:amethyst_shard", 2),
+            ("minecraft:paper", 6),
+            ("minecraft:ender_pearl", 2),
+        ]);
+        let current = delta(&[
+            ("minecraft:gold_nugget", 2),
+            ("minecraft:amethyst_shard", 1),
+            ("minecraft:paper", 6), // 3 consumed, 3 plain output gained
+            ("minecraft:ender_pearl", 1),
+        ]);
+        // Even with self-ingredient `paper`, when baseline has 6 and 3 were consumed + 3 gained,
+        // wait: if all 6 were moved or only 3 remain, missing `paper` is 3:
+        let current_with_gained_in_diff = delta(&[
+            ("minecraft:gold_nugget", 2),
+            ("minecraft:amethyst_shard", 1),
+            ("minecraft:paper", 3),
+            ("minecraft:ender_pearl", 1),
+        ]);
+        let gained = delta(&[("minecraft:paper", 3)]);
+        let (spec, crafts) =
+            reconcile_crafted_output(&baseline, &current_with_gained_in_diff, &gained, &cfg)
+                .expect("bedrock warp scroll");
+        assert_eq!(spec.kind, TravelItemKind::WarpScroll);
+        assert_eq!(crafts, 1);
+        // Zero gained plain output returns None.
+        assert!(reconcile_crafted_output(&baseline, &current, &delta(&[]), &cfg).is_none());
+
+        // Vanilla stone brick pressure plate (2x stone -> 1x stone_pressure_plate) must NOT match.
+        let vanilla_base = delta(&[("minecraft:stone", 2)]);
+        let vanilla_cur = delta(&[("minecraft:stone_pressure_plate", 1)]);
+        let vanilla_gained = delta(&[("minecraft:stone_pressure_plate", 1)]);
+        assert!(
+            reconcile_crafted_output(&vanilla_base, &vanilla_cur, &vanilla_gained, &cfg).is_none()
+        );
+    }
+
+    #[test]
+    fn discovery_trigger_items_match_core_ingredients() {
+        assert!(is_discovery_trigger_item("lodestone"));
+        assert!(is_discovery_trigger_item("minecraft:amethyst_shard"));
+        assert!(is_discovery_trigger_item("ender_eye"));
+        assert!(is_discovery_trigger_item("minecraft:ender_pearl"));
+        assert!(!is_discovery_trigger_item("minecraft:dirt"));
+        assert!(!is_discovery_trigger_item("minecraft:stone"));
     }
 }

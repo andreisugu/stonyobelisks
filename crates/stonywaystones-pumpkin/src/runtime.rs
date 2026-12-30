@@ -46,6 +46,8 @@ pub struct GuiSession {
     pub can_edit_protection: bool,
     /// Whether the player can manage shares (`stonywaystones:edit.share`).
     pub can_edit_share: bool,
+    /// When `Some((page, variant_idx))`, this GUI displays the read-only recipe viewer (pages `1..=6`).
+    pub recipe_view: Option<(usize, usize)>,
 }
 
 /// Active Bedrock Form state keyed by Pumpkin's returned form ID.
@@ -74,8 +76,10 @@ pub enum BedrockFormKind {
         targets: Vec<Uuid>,
         /// Whether a final button opens the owner/manager editor form.
         has_manage_button: bool,
+        /// Whether a final button toggles the linking Warp Plate's hologram.
+        has_plate_hologram_button: bool,
     },
-    /// Owner/manager CustomForm editing a specific waystone's name, visibility, protection, and share list.
+    /// Owner/manager CustomForm editing a specific waystone's name, visibility, protection, hologram, share list, and icon.
     ManageWaystone {
         /// Waystone being edited.
         waystone_id: Uuid,
@@ -84,6 +88,8 @@ pub enum BedrockFormKind {
         /// Original visibility when the form opened (preserves `Public` if already set).
         original_visibility_public: bool,
     },
+    /// Read-only SimpleForm displaying all 6 StonyWaystones recipe groups.
+    RecipeViewer,
 }
 
 /// Native Sign Editor prompt opened from the Java Chest GUI toolbar (Rename / Share).
@@ -129,8 +135,16 @@ pub struct PendingWarmup {
 /// used to restore custom components/PDC dropped by Pumpkin's `OwnedRecipeResult`.
 #[derive(Debug, Clone, Default)]
 pub struct CraftingSession {
-    /// Counts of plain (non-StonyWaystones) items in the player's 36 main slots + cursor.
+    /// Baseline counts of plain (non-StonyWaystones) items in the player's 36 main slots + cursor.
     pub baseline_plain: HashMap<String, u32>,
+    /// Most recently observed plain inventory counts (used to detect newly crafted plain outputs
+    /// even for self-ingredient recipes such as Paper -> Warp Scroll or Lodestone -> Andesite Waystone).
+    pub last_plain: HashMap<String, u32>,
+    /// Whether the crafting player is connected via Bedrock Edition (which bypasses `CraftItemEvent`).
+    pub is_bedrock: bool,
+    /// Monotonic counter incremented when a Java `CraftItemEvent` schedules a delayed upgrade,
+    /// so `OnInventoryClose` avoids double-upgrading or leaving an orphaned tick task.
+    pub java_pending_upgrades: u32,
 }
 
 /// Shared runtime state held inside `Arc<Runtime>`.
@@ -828,6 +842,28 @@ impl Runtime {
                 .await
             {
                 Self::send_player(&player, &format!("&6[SW]&r &cWarp cancelled: {err}"));
+            }
+        }
+
+        // Lightweight reconciliation for any Bedrock player with an active Crafting Table session
+        // (PumpkinMC's Bedrock item_stack_request path does not fire CraftItemEvent).
+        let bedrock_crafters: Vec<Uuid> = self
+            .crafting_sessions
+            .lock()
+            .ok()
+            .map(|map| {
+                map.iter()
+                    .filter(|(_, s)| s.is_bedrock)
+                    .map(|(id, _)| *id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for player_uuid in bedrock_crafters {
+            if let Some(player) = self
+                .server
+                .get_player_by_uuid(monument::to_wit_uuid(player_uuid))
+            {
+                crate::events::reconcile_crafting_session(self, &player).await;
             }
         }
     }

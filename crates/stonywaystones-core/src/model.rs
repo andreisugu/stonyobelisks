@@ -581,6 +581,9 @@ pub struct PlayerProfile {
     /// Unix epoch seconds until which the player's Warp Stone is on cooldown.
     #[serde(default)]
     pub warp_stone_cooldown_until: i64,
+    /// Whether this player has already seen the one-time StonyWaystones recipe discovery hint.
+    #[serde(default)]
+    pub recipes_discovered: bool,
 }
 
 impl PlayerProfile {
@@ -597,6 +600,7 @@ impl PlayerProfile {
             last_waystone: None,
             last_warp_at: 0,
             warp_stone_cooldown_until: 0,
+            recipes_discovered: false,
         }
     }
 }
