@@ -10,6 +10,13 @@
 - **Pedestal Icons & Toggleable Holograms:** Place a Waystone on any decorative block to pick up its GUI icon automatically, and toggle floating `TextDisplay` nameplates globally in `config.toml` or per-Waystone and per-Warp-Plate right from the GUI.
 - **Privacy, Protection & Survival Balance:** `Discoverable` (visit first), `Public`, or `Private` (with player sharing), break and Creeper/TNT explosion protection, configurable XP costs, cooldowns, stand-still warmups, combat/monster checks, placement limits, dimension blacklists, and same-dimension mount travel (horses, boats, camels).
 
+## Crafting Recipes
+
+![12 Waystone Variants](https://raw.githubusercontent.com/andreisugu/stonywaystones/main/docs/storefront/recipes/waystones-variants.gif)
+![8 Warp Plate Variants](https://raw.githubusercontent.com/andreisugu/stonywaystones/main/docs/storefront/recipes/warp-plates-variants.gif)
+
+![Warp Stone and Travel Scrolls](https://raw.githubusercontent.com/andreisugu/stonywaystones/main/docs/storefront/recipes/travel-items.png)
+
 ## How It Works
 
 1. **Discover & Craft:** Run `/waystones recipes` (or `/sws recipes`) any time to inspect all 24 crafting patterns in-game, or craft directly from the vanilla Crafting Table Recipe Book (Building, Redstone, and Misc tabs).
@@ -90,6 +97,7 @@ If you run a permissions plugin (such as StonyPerms), all **15** nodes register 
 
 ## Community & Support
 
+- **Source & Issues:** [github.com/andreisugu/stonywaystones](https://github.com/andreisugu/stonywaystones)
 - **Discord:** [discord.gg/hMpK3QpXKn](https://discord.gg/hMpK3QpXKn)
 
 *Unofficial Apache-2.0 plugin; not affiliated with PumpkinMC or Mojang.*

@@ -7,11 +7,10 @@
   "rust_sdk": "0.3.0+26.4-26.70",
   "wasm_target": "wasm32-wasip3",
   "license": "Apache-2.0",
-  "source_link": "",
+  "source_link": "https://github.com/andreisugu/stonywaystones",
   "pre_publish_checklist": [
-    "Set public GitHub repository URL in source_link (containing Apache-2.0 LICENSE) and add a Source & Issues link under Community & Support.",
     "Tag a clean release semver (e.g. v0.1.0) so Cargo/WASM version matches the Market release tag.",
-    "Once the GitHub repo is public, embed raw GitHub URLs for docs/storefront/recipes/*.gif and travel-items.png into pumpkin.md (or upload them to the gallery alongside screenshots)."
+    "Add clean in-game screenshots of the 4-row Chest GUI and /waystones recipes viewer before publishing to Pumpkin Market."
   ],
   "keywords": [
     "waystones",

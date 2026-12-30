@@ -1,8 +1,25 @@
+<p align="center">
+  <img src="docs/storefront/icon.png" alt="StonyWaystones" width="128" />
+</p>
+
 # StonyWaystones
 
 **Clean-room craftable Waystones, Warp Stones, Travel Scrolls, and Warp Plates for [PumpkinMC](https://pumpkinmc.org/).**
 
-Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependencies, zero resource pack requirement, steal-proof Chest GUIs for Java Edition, native Forms for Bedrock Edition, floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
+Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependencies, zero network access, zero resource pack requirement, instant same-dimension warps, steal-proof Chest GUIs for Java Edition, native Forms for Bedrock Edition, floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
+
+## Crafting Recipes
+
+<p align="center">
+  <img src="docs/storefront/recipes/waystones-variants.gif" alt="12 Waystone Variants Crafting Recipes" width="48%" />
+  <img src="docs/storefront/recipes/warp-plates-variants.gif" alt="8 Warp Plate Variants Crafting Recipes" width="48%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/recipes/travel-items.png" alt="Warp Stone and Travel Scrolls Crafting Recipes" width="96%" />
+</p>
+
+![Recipe Book Variants](docs/storefront/screenshots/02-recipe-book-variants.png)
 
 ## Features
 
