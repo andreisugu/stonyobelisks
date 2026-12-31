@@ -99,6 +99,10 @@ With **StonyPerms** (or Pumpkin's built-in permissions), all **15** nodes auto-d
 
 By default, survival players travel via physical Waystones, Warp Stones, Scrolls, and Warp Plates rather than `/sws warp` / `/sws menu`, and cycle owned Waystones between `Discoverable` and `Private`. Grant `stonywaystones:command.warp`, `stonywaystones:command.menu`, or `stonywaystones:visibility.public` to relax those defaults.
 
+## Known limitations
+
+- **Bedrock argument suggestions:** Bedrock clients complete `/sws` subcommands, but waystone-name arguments (e.g. `/sws warp <name>`) get no name completions — Pumpkin's plugin API cannot supply per-player suggestion lists to Bedrock's available-commands packet. Bedrock players use the native Forms (`/sws menu`) or type names directly.
+
 ## Building & Testing
 
 ```bash
