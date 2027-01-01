@@ -1756,12 +1756,21 @@ async fn cmd_place(
         pos.1.floor() as i32,
         pos.2.floor() as i32,
     );
-    let icon_item = monument::detect_pedestal_icon(&world, &coord);
-    let display_nameplates = runtime
+    let (pedestal_icon, display_nameplates) = runtime
         .service
         .lock()
-        .map(|s| s.config().general.display_nameplates)
-        .unwrap_or(true);
+        .map(|s| {
+            (
+                s.config().general.pedestal_block_icon,
+                s.config().general.display_nameplates,
+            )
+        })
+        .unwrap_or((true, true));
+    let icon_item = if pedestal_icon {
+        monument::detect_pedestal_icon(&world, &coord)
+    } else {
+        None
+    };
 
     let req = PlaceCheck {
         name: Some(name.to_owned()),
