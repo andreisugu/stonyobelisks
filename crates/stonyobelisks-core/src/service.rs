@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use crate::config::Config;
+use crate::config::{Config, EffectiveBenefits};
 use crate::error::{Error, Result};
 use crate::model::{
     BlockCoord, DimensionPos, LinkPlate, LinkPlateVariant, Obelisk, ObeliskVariant, PlayerProfile,
@@ -30,8 +30,12 @@ pub struct PlaceCheck {
     pub owner_name: String,
     /// Whether the placer holds manager/admin bypass privileges.
     pub is_manager: bool,
-    /// Whether the placer holds the limit bypass permission.
-    pub bypass_limit: bool,
+    /// Whether the placer bypasses per-player/server placement caps.
+    pub bypass_place_limit: bool,
+    /// Whether the placer bypasses dimension blacklist restrictions.
+    pub bypass_blacklist: bool,
+    /// Effective numeric benefits (role tier overrides) for the placer.
+    pub benefits: EffectiveBenefits,
     /// Current Unix timestamp in seconds.
     pub now_epoch: i64,
 }
@@ -41,12 +45,18 @@ pub struct PlaceCheck {
 pub struct TravelBypass {
     /// Bypass XP level cost.
     pub cost: bool,
-    /// Bypass warp cooldown.
+    /// Bypass warp cooldown and Lodestar cooldown (never the Link Plate anti-bounce delay).
     pub cooldown: bool,
-    /// Bypass cross-dimension and dimension blacklist restrictions.
-    pub dimension: bool,
-    /// Bypass combat-tag and nearby-monster restrictions.
+    /// Bypass stand-still warmup.
+    pub warmup: bool,
+    /// Bypass cross-dimension restrictions (allows travel when cross-dimension is disabled).
+    pub cross_dimension: bool,
+    /// Bypass dimension blacklist restrictions.
+    pub blacklist: bool,
+    /// Bypass combat-tag restrictions.
     pub combat: bool,
+    /// Bypass nearby-hostile-mob restrictions.
+    pub monsters: bool,
     /// Manager override (can warp to any obelisk regardless of visibility).
     pub manager: bool,
     /// Activator or special item that waives XP cost.
@@ -74,6 +84,8 @@ pub struct TravelRequest {
     pub now_epoch: i64,
     /// Active permission bypasses.
     pub bypass: TravelBypass,
+    /// Effective numeric benefits (role tier overrides) for the traveler.
+    pub benefits: EffectiveBenefits,
 }
 
 /// Calculated cost and metadata for an approved warp.
@@ -310,7 +322,10 @@ impl ObeliskService {
 
     /// Places and persists a new Obelisk after running all validation checks.
     pub fn place_obelisk(&mut self, req: PlaceCheck) -> Result<Obelisk> {
-        if !req.is_manager && self.is_dimension_blacklisted(&req.pos.coord.world) {
+        if !req.is_manager
+            && !req.bypass_blacklist
+            && self.is_dimension_blacklisted(&req.pos.coord.world)
+        {
             return Err(Error::PlacementDenied(format!(
                 "obelisks cannot be placed in dimension '{}'",
                 req.pos.coord.world
@@ -318,7 +333,7 @@ impl ObeliskService {
         }
 
         if !req.is_manager
-            && !req.bypass_limit
+            && !req.bypass_place_limit
             && self.config.limits.max_server_total > 0
             && self.snapshot.obelisks.len() >= self.config.limits.max_server_total
         {
@@ -329,8 +344,8 @@ impl ObeliskService {
         }
 
         if !req.is_manager
-            && !req.bypass_limit
-            && self.config.limits.max_per_player > 0
+            && !req.bypass_place_limit
+            && req.benefits.max_per_player > 0
             && let Some(owner) = req.owner_uuid
         {
             let owned = self
@@ -339,10 +354,10 @@ impl ObeliskService {
                 .values()
                 .filter(|ws| ws.owner_uuid == Some(owner))
                 .count();
-            if owned >= self.config.limits.max_per_player {
+            if owned >= req.benefits.max_per_player {
                 return Err(Error::PlacementDenied(format!(
                     "you have reached your obelisk limit ({}/{})",
-                    owned, self.config.limits.max_per_player
+                    owned, req.benefits.max_per_player
                 )));
             }
         }
@@ -359,8 +374,8 @@ impl ObeliskService {
             ));
         }
 
-        if !req.is_manager && self.config.limits.min_distance_blocks > 0 {
-            let min_dist = f64::from(self.config.limits.min_distance_blocks);
+        if !req.is_manager && req.benefits.min_distance_blocks > 0 {
+            let min_dist = f64::from(req.benefits.min_distance_blocks);
             for existing in self.snapshot.obelisks.values() {
                 if let Some(dist) = base.horizontal_distance(&existing.pos.coord)
                     && dist < min_dist
@@ -369,7 +384,7 @@ impl ObeliskService {
                         "too close to obelisk '{}' ({} blocks away; minimum is {})",
                         existing.name,
                         dist.round() as u32,
-                        self.config.limits.min_distance_blocks
+                        req.benefits.min_distance_blocks
                     )));
                 }
             }
@@ -636,7 +651,7 @@ impl ObeliskService {
             ));
         }
 
-        if !req.bypass.dimension {
+        if !req.bypass.blacklist {
             if self.is_dimension_blacklisted(&req.origin.world) {
                 return Err(Error::TravelDenied(format!(
                     "warping out of '{}' is disabled",
@@ -655,7 +670,10 @@ impl ObeliskService {
             .origin
             .world
             .eq_ignore_ascii_case(&target.pos.coord.world);
-        if cross_dimension && !self.config.travel.allow_cross_dimension && !req.bypass.dimension {
+        if cross_dimension
+            && !self.config.travel.allow_cross_dimension
+            && !req.bypass.cross_dimension
+        {
             return Err(Error::TravelDenied(
                 "cross-dimension travel is disabled on this server".to_owned(),
             ));
@@ -672,7 +690,7 @@ impl ObeliskService {
         }
 
         if self.config.travel.block_when_monsters_nearby
-            && !req.bypass.combat
+            && !req.bypass.monsters
             && req.monsters_nearby
         {
             return Err(Error::TravelDenied(
@@ -681,13 +699,13 @@ impl ObeliskService {
         }
 
         if !req.bypass.cooldown
-            && self.config.travel.cooldown_seconds > 0
+            && req.benefits.cooldown_seconds > 0
             && let Some(profile) = self.snapshot.players.get(&req.player_uuid)
             && profile.last_warp_at > 0
         {
             let elapsed = req.now_epoch.saturating_sub(profile.last_warp_at) as u64;
-            if elapsed < self.config.travel.cooldown_seconds {
-                let remaining = self.config.travel.cooldown_seconds - elapsed;
+            if elapsed < req.benefits.cooldown_seconds {
+                let remaining = req.benefits.cooldown_seconds - elapsed;
                 return Err(Error::TravelDenied(format!(
                     "obelisk travel is on cooldown ({remaining}s remaining)"
                 )));
@@ -699,7 +717,12 @@ impl ObeliskService {
             .horizontal_distance(&target.pos.coord)
             .map(|d| d.round() as u32);
 
-        let xp_levels = self.compute_xp_cost(cross_dimension, distance_blocks, &req.bypass);
+        let xp_levels = self.compute_xp_cost_with(
+            cross_dimension,
+            distance_blocks,
+            &req.bypass,
+            req.benefits.xp_cost_multiplier,
+        );
         if req.player_xp_levels < xp_levels {
             return Err(Error::TravelDenied(format!(
                 "you need {xp_levels} XP level(s) to warp to '{}' (you have {})",
@@ -714,13 +737,25 @@ impl ObeliskService {
         })
     }
 
-    /// Computes the XP level cost for a potential warp (used for GUI tooltips and travel validation).
+    /// Computes the baseline XP level cost for a potential warp (used for GUI tooltips and validation).
     #[must_use]
     pub fn compute_xp_cost(
         &self,
         cross_dimension: bool,
         distance_blocks: Option<u32>,
         bypass: &TravelBypass,
+    ) -> u32 {
+        self.compute_xp_cost_with(cross_dimension, distance_blocks, bypass, 1.0)
+    }
+
+    /// Computes the XP level cost after applying a role-tier multiplier to the capped base cost.
+    #[must_use]
+    pub fn compute_xp_cost_with(
+        &self,
+        cross_dimension: bool,
+        distance_blocks: Option<u32>,
+        bypass: &TravelBypass,
+        xp_cost_multiplier: f64,
     ) -> u32 {
         if bypass.cost || bypass.item_waives_xp {
             return 0;
@@ -736,11 +771,19 @@ impl ObeliskService {
                 .xp_cost_levels_base
                 .saturating_add(scaled)
         };
-        if self.config.travel.xp_cost_levels_max > 0 {
+        let capped = if self.config.travel.xp_cost_levels_max > 0 {
             raw.min(self.config.travel.xp_cost_levels_max)
         } else {
             raw
-        }
+        };
+        let multiplier = if xp_cost_multiplier.is_finite() {
+            xp_cost_multiplier.max(0.0)
+        } else {
+            1.0
+        };
+        (f64::from(capped) * multiplier)
+            .floor()
+            .min(f64::from(u32::MAX)) as u32
     }
 
     /// Records a completed teleport (updates player's cooldown, last obelisk, and obelisk usage counter).
@@ -751,6 +794,7 @@ impl ObeliskService {
         target_id: Uuid,
         now_epoch: i64,
         used_lodestar: bool,
+        lodestar_cooldown_seconds: u64,
     ) -> Result<()> {
         if let Some(ws) = self.snapshot.obelisks.get_mut(&target_id) {
             ws.uses = ws.uses.saturating_add(1);
@@ -765,7 +809,7 @@ impl ObeliskService {
         profile.last_warp_at = now_epoch;
         if used_lodestar {
             profile.lodestar_cooldown_until =
-                now_epoch.saturating_add(self.config.travel.lodestar_cooldown_seconds as i64);
+                now_epoch.saturating_add(lodestar_cooldown_seconds as i64);
         }
         self.commit()?;
         Ok(())
@@ -983,12 +1027,17 @@ impl ObeliskService {
     }
 
     /// Adds a player username to a obelisk's `shared_with` list (case-insensitive deduplication).
+    ///
+    /// `max_shared_per_obelisk` is the actor's effective share cap (role tiers may override the
+    /// global `[limits]` value); `bypass_share_limit` skips the cap entirely.
     pub fn share_add(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         target_player: &str,
+        max_shared_per_obelisk: usize,
+        bypass_share_limit: bool,
     ) -> Result<bool> {
         let clean = sanitize_name(target_player)?;
         let current = self
@@ -1003,7 +1052,7 @@ impl ObeliskService {
                 "only the obelisk owner or a manager can manage sharing".to_owned(),
             ));
         }
-        let max_shared = self.config.limits.max_shared_per_obelisk;
+        let max_shared = max_shared_per_obelisk;
         let ws = self
             .snapshot
             .obelisks
@@ -1016,7 +1065,11 @@ impl ObeliskService {
         {
             return Ok(false);
         }
-        if !is_manager && max_shared > 0 && ws.shared_with.len() >= max_shared {
+        if !is_manager
+            && !bypass_share_limit
+            && max_shared > 0
+            && ws.shared_with.len() >= max_shared
+        {
             return Err(Error::AccessDenied(format!(
                 "this obelisk has reached the shared-player limit ({max_shared})"
             )));
@@ -1265,7 +1318,8 @@ impl ObeliskService {
         owner_name: String,
         name: Option<String>,
         is_manager: bool,
-        bypass_limit: bool,
+        bypass_plate_limit: bool,
+        max_link_plates_per_player: usize,
         now_epoch: i64,
     ) -> Result<LinkPlate> {
         if self.obelisk_at(&pos.coord).is_some() || self.link_plate_at(&pos.coord).is_some() {
@@ -1274,8 +1328,8 @@ impl ObeliskService {
             ));
         }
         if !is_manager
-            && !bypass_limit
-            && self.config.limits.max_link_plates_per_player > 0
+            && !bypass_plate_limit
+            && max_link_plates_per_player > 0
             && let Some(owner) = owner_uuid
         {
             let owned = self
@@ -1284,10 +1338,9 @@ impl ObeliskService {
                 .values()
                 .filter(|p| p.owner_uuid == Some(owner))
                 .count();
-            if owned >= self.config.limits.max_link_plates_per_player {
+            if owned >= max_link_plates_per_player {
                 return Err(Error::PlacementDenied(format!(
-                    "you have reached your link plate limit ({owned}/{})",
-                    self.config.limits.max_link_plates_per_player
+                    "you have reached your link plate limit ({owned}/{max_link_plates_per_player})"
                 )));
             }
         }
@@ -1427,7 +1480,13 @@ mod tests {
         (dir, svc)
     }
 
-    fn place_req(name: Option<&str>, x: i32, owner: Uuid, owner_name: &str) -> PlaceCheck {
+    fn place_req(
+        cfg: &Config,
+        name: Option<&str>,
+        x: i32,
+        owner: Uuid,
+        owner_name: &str,
+    ) -> PlaceCheck {
         PlaceCheck {
             name: name.map(ToOwned::to_owned),
             variant: ObeliskVariant::StoneBrick,
@@ -1436,7 +1495,9 @@ mod tests {
             owner_uuid: Some(owner),
             owner_name: owner_name.to_owned(),
             is_manager: false,
-            bypass_limit: false,
+            bypass_place_limit: false,
+            bypass_blacklist: false,
+            benefits: cfg.base_benefits(),
             now_epoch: 1_000,
         }
     }
@@ -1447,33 +1508,33 @@ mod tests {
         cfg.limits.max_per_player = 2;
         cfg.limits.min_distance_blocks = 32;
         cfg.limits.blacklisted_dimensions = vec!["minecraft:the_end".to_owned()];
-        let (_dir, mut svc) = test_service(cfg);
+        let (_dir, mut svc) = test_service(cfg.clone());
 
         let alice = Uuid::new_v4();
         let ws1 = svc
-            .place_obelisk(place_req(Some("Spawn"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Spawn"), 0, alice, "Alice"))
             .expect("first placement succeeds");
         assert_eq!(ws1.name, "Spawn");
         assert_eq!(ws1.icon_item, "minecraft:emerald_block");
 
         // Too close (< 32 blocks)
         let err = svc
-            .place_obelisk(place_req(Some("TooClose"), 10, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("TooClose"), 10, alice, "Alice"))
             .expect_err("min distance blocks placement");
         assert!(err.to_string().contains("too close"));
 
         // Second valid placement
-        svc.place_obelisk(place_req(Some("Farm"), 100, alice, "Alice"))
+        svc.place_obelisk(place_req(&cfg, Some("Farm"), 100, alice, "Alice"))
             .expect("second placement succeeds");
 
         // Third exceeds per-player cap
         let err = svc
-            .place_obelisk(place_req(Some("Mine"), 200, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Mine"), 200, alice, "Alice"))
             .expect_err("limit exceeded");
         assert!(err.to_string().contains("limit"));
 
         // Blacklisted dimension denied for normal player, allowed for manager
-        let mut end_req = place_req(Some("EndHub"), 0, alice, "Alice");
+        let mut end_req = place_req(&cfg, Some("EndHub"), 0, alice, "Alice");
         end_req.pos = DimensionPos::new("minecraft:the_end", 0, 64, 0, 0.0);
         assert!(svc.place_obelisk(end_req.clone()).is_err());
         end_req.is_manager = true;
@@ -1483,13 +1544,14 @@ mod tests {
 
     #[test]
     fn visibility_discovery_sharing_and_manager_access() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
         let bob = Uuid::new_v4();
         let carol = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("Citadel"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Citadel"), 0, alice, "Alice"))
             .expect("place");
 
         // Default is Discoverable: owner sees it, Bob does not until discovery
@@ -1509,8 +1571,15 @@ mod tests {
             .set_visibility(ws.id, Some(alice), false, Visibility::Private)
             .expect("set private");
         assert!(!svc.can_see(&ws, bob, "Bob", false));
-        svc.share_add(ws.id, Some(alice), false, "bob")
-            .expect("share add");
+        svc.share_add(
+            ws.id,
+            Some(alice),
+            false,
+            "bob",
+            cfg.limits.max_shared_per_obelisk,
+            false,
+        )
+        .expect("share add");
         let ws = svc.get_obelisk(ws.id).expect("exists").clone();
         assert!(svc.can_see(&ws, bob, "Bob", false));
         assert!(!svc.can_see(&ws, carol, "Carol", false));
@@ -1533,11 +1602,12 @@ mod tests {
 
     #[test]
     fn travel_evaluates_xp_scaling_combat_monsters_cooldown_and_bypasses() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("Outpost"), 2_500, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Outpost"), 2_500, alice, "Alice"))
             .expect("place");
 
         let base_req = || TravelRequest {
@@ -1550,6 +1620,7 @@ mod tests {
             last_damaged_at: 0,
             now_epoch: 2_000,
             bypass: TravelBypass::default(),
+            benefits: cfg.base_benefits(),
         };
 
         // 2500 blocks -> floor(2500/1000) * 1 = 2 levels
@@ -1591,8 +1662,15 @@ mod tests {
         assert_eq!(cost.xp_levels, 3);
 
         // Cooldown applies after recording warp
-        svc.record_warp(alice, "Alice", ws.id, 2_000, true)
-            .expect("record");
+        svc.record_warp(
+            alice,
+            "Alice",
+            ws.id,
+            2_000,
+            true,
+            cfg.travel.lodestar_cooldown_seconds,
+        )
+        .expect("record");
         let mut too_soon = base_req();
         too_soon.now_epoch = 2_002;
         assert!(svc.evaluate_travel(&too_soon).is_err());
@@ -1600,21 +1678,91 @@ mod tests {
     }
 
     #[test]
+    fn role_tier_benefits_override_travel_and_placement_numbers() {
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
+        let alice = Uuid::new_v4();
+
+        let ws = svc
+            .place_obelisk(place_req(&cfg, Some("Hub"), 0, alice, "Alice"))
+            .expect("place");
+
+        // Simulate a role tier: half XP cost, no warp cooldown, tighter spacing.
+        let mut tier = cfg.base_benefits();
+        tier.xp_cost_multiplier = 0.5;
+        tier.cooldown_seconds = 0;
+        tier.min_distance_blocks = 4;
+
+        let req = |now_epoch: i64| TravelRequest {
+            player_uuid: alice,
+            player_name: "Alice".to_owned(),
+            origin: BlockCoord::new("minecraft:overworld", 2_500, 64, 0),
+            target_id: ws.id,
+            player_xp_levels: 10,
+            monsters_nearby: false,
+            last_damaged_at: 0,
+            now_epoch,
+            bypass: TravelBypass::default(),
+            benefits: tier,
+        };
+
+        // 2500 blocks -> base 2 levels, halved to 1 by the tier multiplier.
+        let cost = svc.evaluate_travel(&req(2_000)).expect("travel ok");
+        assert_eq!(cost.xp_levels, 1);
+
+        // Zero tier cooldown allows an immediate re-warp after recording one.
+        svc.record_warp(
+            alice,
+            "Alice",
+            ws.id,
+            2_000,
+            false,
+            cfg.travel.lodestar_cooldown_seconds,
+        )
+        .expect("record");
+        assert!(svc.evaluate_travel(&req(2_001)).is_ok());
+
+        // Global spacing (32) still applies to baseline benefits...
+        let mut base_near = place_req(&cfg, Some("BaseNear"), 10, alice, "Alice");
+        base_near.benefits = cfg.base_benefits();
+        assert!(svc.place_obelisk(base_near).is_err());
+
+        // ...but the tier's tighter spacing (4) allows the same spot.
+        let mut tier_near = place_req(&cfg, Some("TierNear"), 10, alice, "Alice");
+        tier_near.benefits = tier;
+        assert!(svc.place_obelisk(tier_near).is_ok());
+
+        // A tier cap below the global cap blocks further placements.
+        let mut capped = tier;
+        capped.max_per_player = 2;
+        let mut tier_capped = place_req(&cfg, Some("TierCapped"), 500, alice, "Alice");
+        tier_capped.benefits = capped;
+        let err = svc.place_obelisk(tier_capped).expect_err("tier cap");
+        assert!(err.to_string().contains("limit"));
+
+        // The same spot stays placeable under baseline benefits (global cap 10).
+        let mut base_far = place_req(&cfg, Some("BaseFar"), 500, alice, "Alice");
+        base_far.benefits = cfg.base_benefits();
+        assert!(svc.place_obelisk(base_far).is_ok());
+    }
+
+    #[test]
     fn sorting_pinning_hiding_reordering_link_plates_and_atomic_reload() {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join("obelisks.json");
         let alice = Uuid::new_v4();
+        let cfg = Config::default();
 
         {
-            let mut svc = ObeliskService::load(path.clone(), Config::default()).expect("load");
+            let mut svc = ObeliskService::load(path.clone(), cfg.clone()).expect("load");
             let a = svc
-                .place_obelisk(place_req(Some("Alpha"), 0, alice, "Alice"))
+                .place_obelisk(place_req(&cfg, Some("Alpha"), 0, alice, "Alice"))
                 .expect("a");
             let b = svc
-                .place_obelisk(place_req(Some("Beta"), 100, alice, "Alice"))
+                .place_obelisk(place_req(&cfg, Some("Beta"), 100, alice, "Alice"))
                 .expect("b");
             let c = svc
-                .place_obelisk(place_req(Some("Gamma"), 200, alice, "Alice"))
+                .place_obelisk(place_req(&cfg, Some("Gamma"), 200, alice, "Alice"))
                 .expect("c");
 
             // Pin Gamma -> appears first
@@ -1638,6 +1786,7 @@ mod tests {
                     Some("Hub Pad".to_owned()),
                     false,
                     false,
+                    cfg.limits.max_link_plates_per_player,
                     1_000,
                 )
                 .expect("plate");
@@ -1692,28 +1841,68 @@ mod tests {
         let mut cfg = Config::default();
         cfg.limits.max_link_plates_per_player = 1;
         cfg.limits.max_shared_per_obelisk = 1;
-        let (_dir, mut svc) = test_service(cfg);
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("Citadel"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Citadel"), 0, alice, "Alice"))
             .expect("place");
         assert!(
-            svc.share_add(ws.id, Some(alice), false, "Bob")
-                .expect("share 1")
+            svc.share_add(
+                ws.id,
+                Some(alice),
+                false,
+                "Bob",
+                cfg.limits.max_shared_per_obelisk,
+                false
+            )
+            .expect("share 1")
         );
         assert!(
-            !svc.share_add(ws.id, Some(alice), false, "bob")
-                .expect("dedup share")
+            !svc.share_add(
+                ws.id,
+                Some(alice),
+                false,
+                "bob",
+                cfg.limits.max_shared_per_obelisk,
+                false
+            )
+            .expect("dedup share")
         );
         let err = svc
-            .share_add(ws.id, Some(alice), false, "Charlie")
+            .share_add(
+                ws.id,
+                Some(alice),
+                false,
+                "Charlie",
+                cfg.limits.max_shared_per_obelisk,
+                false,
+            )
             .expect_err("over limit");
         assert!(err.to_string().contains("shared-player limit (1)"));
         // Manager bypasses share cap
         assert!(
-            svc.share_add(ws.id, Some(alice), true, "Charlie")
-                .expect("manager share")
+            svc.share_add(
+                ws.id,
+                Some(alice),
+                true,
+                "Charlie",
+                cfg.limits.max_shared_per_obelisk,
+                false
+            )
+            .expect("manager share")
+        );
+        // bypass_share_limit overrides the cap for non-managers
+        assert!(
+            svc.share_add(
+                ws.id,
+                Some(alice),
+                false,
+                "Dave",
+                cfg.limits.max_shared_per_obelisk,
+                true
+            )
+            .expect("bypass share limit")
         );
 
         let _p1 = svc
@@ -1725,6 +1914,7 @@ mod tests {
                 None,
                 false,
                 false,
+                cfg.limits.max_link_plates_per_player,
                 1_000,
             )
             .expect("plate 1");
@@ -1737,11 +1927,12 @@ mod tests {
                 None,
                 false,
                 false,
+                cfg.limits.max_link_plates_per_player,
                 1_001,
             )
             .expect_err("over plate limit");
         assert!(err.to_string().contains("link plate limit (1/1)"));
-        // Manager / bypass_limit overrides cap
+        // Manager / bypass_plate_limit overrides cap
         assert!(
             svc.place_link_plate(
                 DimensionPos::new("minecraft:overworld", 14, 64, 10, 0.0),
@@ -1751,6 +1942,7 @@ mod tests {
                 None,
                 true,
                 false,
+                cfg.limits.max_link_plates_per_player,
                 1_002,
             )
             .is_ok()
@@ -1764,6 +1956,7 @@ mod tests {
                 None,
                 false,
                 true,
+                cfg.limits.max_link_plates_per_player,
                 1_003,
             )
             .is_ok()
@@ -1772,12 +1965,13 @@ mod tests {
 
     #[test]
     fn set_icon_normalizes_validates_and_checks_ownership() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
         let bob = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("Beacon Hub"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Beacon Hub"), 0, alice, "Alice"))
             .expect("place");
 
         let updated = svc
@@ -1803,11 +1997,12 @@ mod tests {
 
     #[test]
     fn auto_generated_names_never_collide_with_recently_broken_obelisk() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
 
         let ws1 = svc
-            .place_obelisk(place_req(None, 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, None, 0, alice, "Alice"))
             .expect("first auto-named");
         assert_eq!(ws1.name, "Alice #1");
 
@@ -1816,26 +2011,27 @@ mod tests {
 
         // Next unnamed placement advances to #2 instead of colliding with dropped "Alice #1"
         let ws2 = svc
-            .place_obelisk(place_req(None, 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, None, 0, alice, "Alice"))
             .expect("second auto-named");
         assert_eq!(ws2.name, "Alice #2");
 
         // Re-placing the dropped "Alice #1" succeeds without duplicate-name collision
         let ws1_replaced = svc
-            .place_obelisk(place_req(Some("Alice #1"), 100, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("Alice #1"), 100, alice, "Alice"))
             .expect("re-place dropped Alice #1");
         assert_eq!(ws1_replaced.name, "Alice #1");
     }
 
     #[test]
     fn remote_command_remove_requires_owner_even_when_unprotected() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
         let bob = Uuid::new_v4();
         let mod_user = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("OpenCamp"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("OpenCamp"), 0, alice, "Alice"))
             .expect("place");
         let ws = svc
             .set_protected(ws.id, Some(alice), false, false)
@@ -1852,7 +2048,7 @@ mod tests {
 
         // Non-owner cannot probe Private names via rename duplicate check.
         let secret = svc
-            .place_obelisk(place_req(Some("SecretVault"), 100, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("SecretVault"), 100, alice, "Alice"))
             .expect("place secret");
         let secret = svc
             .set_visibility(secret.id, Some(alice), false, Visibility::Private)
@@ -1874,13 +2070,30 @@ mod tests {
                 .is_err()
         );
         assert!(svc.set_protected(ws.id, Some(bob), false, true).is_err());
-        assert!(svc.share_add(ws.id, Some(bob), false, "Carol").is_err());
+        assert!(
+            svc.share_add(
+                ws.id,
+                Some(bob),
+                false,
+                "Carol",
+                cfg.limits.max_shared_per_obelisk,
+                false
+            )
+            .is_err()
+        );
         assert!(svc.share_remove(ws.id, Some(bob), false, "Carol").is_err());
 
         assert!(svc.set_icon(ws.id, Some(mod_user), true, "beacon").is_ok());
         assert!(
-            svc.share_add(ws.id, Some(mod_user), true, "Carol")
-                .expect("manager share")
+            svc.share_add(
+                ws.id,
+                Some(mod_user),
+                true,
+                "Carol",
+                cfg.limits.max_shared_per_obelisk,
+                false
+            )
+            .expect("manager share")
         );
 
         // Physical break of unprotected obelisk IS allowed for non-owner.
@@ -1898,12 +2111,13 @@ mod tests {
 
     #[test]
     fn hologram_toggles_and_legacy_link_plate_deserialization() {
-        let (_dir, mut svc) = test_service(Config::default());
+        let cfg = Config::default();
+        let (_dir, mut svc) = test_service(cfg.clone());
         let alice = Uuid::new_v4();
         let bob = Uuid::new_v4();
 
         let ws = svc
-            .place_obelisk(place_req(Some("HoloGate"), 0, alice, "Alice"))
+            .place_obelisk(place_req(&cfg, Some("HoloGate"), 0, alice, "Alice"))
             .expect("ws");
         assert!(ws.show_hologram);
         assert!(
@@ -1928,6 +2142,7 @@ mod tests {
                 Some("Crimson Pad".to_owned()),
                 false,
                 false,
+                cfg.limits.max_link_plates_per_player,
                 1_000,
             )
             .expect("plate");

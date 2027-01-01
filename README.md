@@ -76,7 +76,7 @@ On **standalone PumpkinMC servers** (without a permissions plugin), configure de
 - `allow_edit_visibility = true`, `allow_edit_protection = true`, `allow_edit_share = true`
 - `managers = ["YourAdminName"]` (case-insensitive usernames granted Manager privileges without `/op`)
 
-With **StonyPerms** (or Pumpkin's built-in permissions), all **15** nodes auto-discover and take their initial defaults from `[policy]`:
+With **StonyPerms** (or Pumpkin's built-in permissions), all **28** static nodes auto-discover (plus one node per configured role tier) and take their initial defaults from `[policy]`:
 
 | Node | Default | Description |
 | :--- | :--- | :--- |
@@ -89,14 +89,48 @@ With **StonyPerms** (or Pumpkin's built-in permissions), all **15** nodes auto-d
 | `stonyobelisks:command.warp` | `op 2` | Warp anywhere via `/so warp <name>` |
 | `stonyobelisks:command.menu` | `op 2` | Open the Obelisks GUI anywhere via `/so menu` |
 | `stonyobelisks:bypass.cost` | `op 2` | Bypass XP level warp costs |
-| `stonyobelisks:bypass.cooldown` | `op 2` | Bypass warp cooldowns and warmups |
-| `stonyobelisks:bypass.dimension` | `op 2` | Bypass cross-dimension rules and dimension blacklists |
-| `stonyobelisks:bypass.combat` | `op 2` | Bypass combat-tag and nearby-monster checks |
-| `stonyobelisks:bypass.limit` | `op 2` | Bypass per-player and server-wide placement limits |
-| `stonyobelisks:manage` | `op 3` | Implies all 13 nodes above + `/so give`, `/so place`, manage/break any Obelisk |
+| `stonyobelisks:bypass.cooldown` | `op 2` | Bypass warp cooldown and Lodestar recharge cooldown (never the Link Plate anti-bounce delay) |
+| `stonyobelisks:bypass.warmup` | `op 2` | Skip the stand-still warp warmup |
+| `stonyobelisks:bypass.dimension` | `op 2` | Parent alias implying `bypass.cross_dimension` + `bypass.blacklist` |
+| `stonyobelisks:bypass.cross_dimension` | `op 2` | Allow cross-dimension warps when disabled server-wide |
+| `stonyobelisks:bypass.blacklist` | `op 2` | Ignore the dimension blacklist for warps and placement |
+| `stonyobelisks:bypass.combat` | `op 2` | Bypass the combat-tag warp restriction |
+| `stonyobelisks:bypass.monsters` | `op 2` | Bypass the nearby-hostile-mob warp restriction |
+| `stonyobelisks:bypass.limit` | `op 2` | Parent alias implying `bypass.place_limit` + `bypass.plate_limit` + `bypass.share_limit` |
+| `stonyobelisks:bypass.place_limit` | `op 2` | Bypass per-player and server-wide Obelisk caps |
+| `stonyobelisks:bypass.plate_limit` | `op 2` | Bypass the per-player Link Plate cap |
+| `stonyobelisks:bypass.share_limit` | `op 2` | Bypass the per-Obelisk share-list cap |
+| `stonyobelisks:use.lodestar` | `allow` | Use Lodestars (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:use.gilded_eye` | `allow` | Use Gilded Eyes (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:use.recall_shard` | `allow` | Use Recall Shards (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:use.bound_pearl` | `allow` | Use Bound Pearls (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:use.obelisks` | `allow` | Open and travel via physical Obelisks (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:use.link_plates` | `allow` | Trigger Link Plates (checked together with `stonyobelisks:use`) |
+| `stonyobelisks:manage` | `op 3` | Implies all 26 nodes above + `/so give`, `/so place`, manage/break any Obelisk |
 | `stonyobelisks:admin` | `op 3` | Implies `manage` + `/so reload`, `/so rebuild` |
 
-By default, survival players travel via physical Obelisks, Lodestars, Gilded Eyes, Recall Shards, Bound Pearls, and Link Plates rather than `/so warp` / `/so menu`, and cycle owned Obelisks between `Discoverable` and `Private`. Grant `stonyobelisks:command.warp`, `stonyobelisks:command.menu`, or `stonyobelisks:visibility.public` to relax those defaults.
+By default, survival players travel via physical Obelisks, Lodestars, Gilded Eyes, Recall Shards, Bound Pearls, and Link Plates rather than `/so warp` / `/so menu`, and cycle owned Obelisks between `Discoverable` and `Private`. Grant `stonyobelisks:command.warp`, `stonyobelisks:command.menu`, or `stonyobelisks:visibility.public` to relax those defaults. Deny a specific `stonyobelisks:use.*` node to remove just that item/block from a role while keeping the rest.
+
+### Role tiers (sellable rank benefits)
+
+Numeric benefits — warp cooldown, warmup, XP cost multiplier, Lodestar cooldown, placement/share caps, and minimum spacing — can be overridden per role via `[tiers.<name>]` in `config.toml`. Each tier is unlocked by its permission node (`stonyobelisks:tier.<name>` by default, denied unless granted), and all matching tiers apply in ascending `priority` order: higher priority wins per field, and unset fields inherit the global values.
+
+```toml
+[tiers.vip]
+priority = 10
+cooldown_seconds = 2
+xp_cost_multiplier = 0.5
+lodestar_cooldown_seconds = 30
+max_per_player = 25
+
+[tiers.mvp]
+priority = 20
+cooldown_seconds = 0
+xp_cost_multiplier = 0.0
+max_per_player = 50
+```
+
+Grant `stonyobelisks:tier.vip` to a StonyPerms group or rank to activate it. Tier nodes register at boot, so restart after adding a brand-new tier name (`/so reload` hot-updates their numbers). The Link Plate anti-bounce delay (`link_plate_cooldown_seconds`) is a safety mechanism against ping-pong loops and is intentionally never bypassed by permissions or tiers.
 
 ## Known limitations
 

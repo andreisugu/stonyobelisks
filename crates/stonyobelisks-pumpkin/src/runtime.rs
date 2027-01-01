@@ -10,15 +10,19 @@ use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::{EntityType, Server, TextComponent};
 use stonyobelisks_core::config::PolicyConfig;
 use stonyobelisks_core::{
-    BlockCoord, Config, Error, Obelisk, ObeliskService, Result, TravelBypass, TravelRequest,
+    BlockCoord, Config, EffectiveBenefits, Error, Obelisk, ObeliskService, Result, TravelBypass,
+    TravelRequest,
 };
 use uuid::Uuid;
 
 use crate::monument;
 use crate::{
-    ADMIN_PERM, BYPASS_COMBAT_PERM, BYPASS_COOLDOWN_PERM, BYPASS_COST_PERM, BYPASS_DIMENSION_PERM,
-    BYPASS_LIMIT_PERM, COMMAND_MENU_PERM, COMMAND_WARP_PERM, EDIT_PROTECTION_PERM, EDIT_SHARE_PERM,
-    EDIT_VISIBILITY_PERM, MANAGE_PERM, USE_PERM, VISIBILITY_PUBLIC_PERM,
+    ADMIN_PERM, ALL_STATIC_PERMS, BYPASS_BLACKLIST_PERM, BYPASS_COMBAT_PERM, BYPASS_COOLDOWN_PERM,
+    BYPASS_COST_PERM, BYPASS_CROSS_DIMENSION_PERM, BYPASS_DIMENSION_PERM, BYPASS_LIMIT_PERM,
+    BYPASS_MONSTERS_PERM, BYPASS_PLACE_LIMIT_PERM, BYPASS_PLATE_LIMIT_PERM,
+    BYPASS_SHARE_LIMIT_PERM, BYPASS_WARMUP_PERM, COMMAND_MENU_PERM, COMMAND_WARP_PERM,
+    EDIT_PROTECTION_PERM, EDIT_SHARE_PERM, EDIT_VISIBILITY_PERM, MANAGE_PERM, USE_PERM,
+    VISIBILITY_PUBLIC_PERM,
 };
 
 /// Active Chest GUI state for one Java player.
@@ -418,22 +422,122 @@ impl Runtime {
     /// Resolves all travel permission bypass flags for `player`.
     pub async fn travel_bypass_for(&self, player: &Player, item_waives_xp: bool) -> TravelBypass {
         let manager = self.is_manager(player).await;
+        let dimension_alias = player
+            .has_permission(BYPASS_DIMENSION_PERM.to_owned())
+            .await;
         TravelBypass {
             cost: manager || player.has_permission(BYPASS_COST_PERM.to_owned()).await,
             cooldown: manager || player.has_permission(BYPASS_COOLDOWN_PERM.to_owned()).await,
-            dimension: manager
+            warmup: manager || player.has_permission(BYPASS_WARMUP_PERM.to_owned()).await,
+            cross_dimension: manager
+                || dimension_alias
                 || player
-                    .has_permission(BYPASS_DIMENSION_PERM.to_owned())
+                    .has_permission(BYPASS_CROSS_DIMENSION_PERM.to_owned())
+                    .await,
+            blacklist: manager
+                || dimension_alias
+                || player
+                    .has_permission(BYPASS_BLACKLIST_PERM.to_owned())
                     .await,
             combat: manager || player.has_permission(BYPASS_COMBAT_PERM.to_owned()).await,
+            monsters: manager || player.has_permission(BYPASS_MONSTERS_PERM.to_owned()).await,
             manager,
             item_waives_xp,
         }
     }
 
-    /// Checks whether a player bypasses placement limits.
-    pub async fn bypasses_limit(&self, player: &Player) -> bool {
-        self.is_manager(player).await || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    /// Checks whether a player bypasses per-player and server-wide Obelisk caps.
+    pub async fn bypasses_place_limit(&self, player: &Player) -> bool {
+        self.is_manager(player).await
+            || player
+                .has_permission(BYPASS_PLACE_LIMIT_PERM.to_owned())
+                .await
+            || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    }
+
+    /// Checks whether a player bypasses the per-player Link Plate cap.
+    pub async fn bypasses_plate_limit(&self, player: &Player) -> bool {
+        self.is_manager(player).await
+            || player
+                .has_permission(BYPASS_PLATE_LIMIT_PERM.to_owned())
+                .await
+            || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    }
+
+    /// Checks whether a player bypasses the per-Obelisk share-list cap.
+    pub async fn bypasses_share_limit(&self, player: &Player) -> bool {
+        self.is_manager(player).await
+            || player
+                .has_permission(BYPASS_SHARE_LIMIT_PERM.to_owned())
+                .await
+            || player.has_permission(BYPASS_LIMIT_PERM.to_owned()).await
+    }
+
+    /// Checks whether a player ignores the dimension blacklist.
+    pub async fn bypasses_blacklist(&self, player: &Player) -> bool {
+        self.is_manager(player).await
+            || player
+                .has_permission(BYPASS_BLACKLIST_PERM.to_owned())
+                .await
+            || player
+                .has_permission(BYPASS_DIMENSION_PERM.to_owned())
+                .await
+    }
+
+    /// Returns the baseline numeric benefits from the active config.
+    #[must_use]
+    pub fn base_benefits(&self) -> EffectiveBenefits {
+        self.service
+            .lock()
+            .map(|s| s.config().base_benefits())
+            .unwrap_or_else(|_| Config::default().base_benefits())
+    }
+
+    /// Resolves a player's effective numeric benefits: global config plus every role tier
+    /// whose permission node they hold, applied in ascending priority order.
+    pub async fn effective_benefits_for(&self, player: &Player) -> EffectiveBenefits {
+        let (mut benefits, tiers) = self
+            .service
+            .lock()
+            .map(|s| (s.config().base_benefits(), s.config().tiers_sorted()))
+            .unwrap_or_else(|_| (Config::default().base_benefits(), Vec::new()));
+        for (_, tier) in tiers {
+            if player.has_permission(tier.permission.clone()).await {
+                tier.apply_to(&mut benefits);
+            }
+        }
+        benefits
+    }
+
+    /// Checks the master `stonyobelisks:use` node plus a specific per-item/per-block use node.
+    pub async fn can_use(&self, player: &Player, specific_node: &str) -> bool {
+        if self.is_manager(player).await {
+            return true;
+        }
+        player.has_permission(USE_PERM.to_owned()).await
+            && player.has_permission(specific_node.to_owned()).await
+    }
+
+    /// Primes every registered permission node once so observation-based permission
+    /// catalogs (older StonyPerms versions) discover the full node set on join.
+    pub async fn prime_permissions(&self, player: &Player) {
+        for node in ALL_STATIC_PERMS {
+            let _ = player.has_permission((*node).to_owned()).await;
+        }
+        let tier_nodes: Vec<String> = self
+            .service
+            .lock()
+            .map(|s| {
+                s.config()
+                    .tiers
+                    .values()
+                    .map(|t| t.permission.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for node in tier_nodes {
+            let _ = player.has_permission(node).await;
+        }
     }
 
     /// Returns whether any hostile mob is within `radius` blocks of `player`.
@@ -564,17 +668,16 @@ impl Runtime {
         let player_uuid = Self::uuid_of(player);
         let player_name = player.get_name();
         let bypass = self.travel_bypass_for(player, item_waives_xp).await;
+        let benefits = self.effective_benefits_for(player).await;
 
-        let (warmup_secs, radius) = {
+        let radius = {
             let svc = self
                 .service
                 .lock()
                 .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
-            (
-                svc.config().travel.warmup_seconds,
-                svc.config().travel.monster_check_radius,
-            )
+            svc.config().travel.monster_check_radius
         };
+        let warmup_secs = benefits.warmup_seconds;
 
         let monsters = Self::has_monsters_nearby(player, radius);
         let origin_pos = player.get_position();
@@ -595,6 +698,7 @@ impl Runtime {
             last_damaged_at: self.last_damaged_at(player_uuid),
             now_epoch: Self::now_epoch(),
             bypass,
+            benefits,
         };
 
         let target_name = {
@@ -608,7 +712,7 @@ impl Runtime {
                 .ok_or(Error::ObeliskNotFound)?
         };
 
-        if warmup_secs > 0 && !bypass.cooldown {
+        if warmup_secs > 0 && !bypass.warmup {
             let execute_at = Self::now_epoch().saturating_add(warmup_secs as i64);
             if let Ok(mut warmups) = self.warmups.lock() {
                 warmups.insert(
@@ -646,8 +750,9 @@ impl Runtime {
         let player_uuid = Self::uuid_of(player);
         let player_name = player.get_name();
         let bypass = self.travel_bypass_for(player, item_waives_xp).await;
+        let benefits = self.effective_benefits_for(player).await;
 
-        let (radius, teleport_vehicle, lodestar_cd_secs) = {
+        let (radius, teleport_vehicle) = {
             let svc = self
                 .service
                 .lock()
@@ -655,9 +760,9 @@ impl Runtime {
             (
                 svc.config().travel.monster_check_radius,
                 svc.config().travel.teleport_ridden_vehicle,
-                svc.config().travel.lodestar_cooldown_seconds,
             )
         };
+        let lodestar_cd_secs = benefits.lodestar_cooldown_seconds;
 
         let monsters = Self::has_monsters_nearby(player, radius);
         let origin_pos = player.get_position();
@@ -679,6 +784,7 @@ impl Runtime {
             last_damaged_at: self.last_damaged_at(player_uuid),
             now_epoch: now,
             bypass,
+            benefits,
         };
 
         let (cost, target_ws): (_, Obelisk) = {
@@ -753,13 +859,20 @@ impl Runtime {
 
         if used_lodestar && !bypass.cooldown && lodestar_cd_secs > 0 {
             player.set_item_cooldown(
-                "minecraft:amethyst_shard",
+                "minecraft:compass",
                 (lodestar_cd_secs * 20).min(i32::MAX as u64) as i32,
             );
         }
 
         if let Ok(mut svc) = self.service.lock() {
-            let _ = svc.record_warp(player_uuid, &player_name, target_ws.id, now, used_lodestar);
+            let _ = svc.record_warp(
+                player_uuid,
+                &player_name,
+                target_ws.id,
+                now,
+                used_lodestar,
+                lodestar_cd_secs,
+            );
         }
 
         monument::play_warp_fx(player, landing, particles, sounds);

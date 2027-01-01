@@ -1762,7 +1762,9 @@ async fn cmd_place(
         owner_uuid: Some(Runtime::uuid_of(&player)),
         owner_name: player.get_name(),
         is_manager: true,
-        bypass_limit: true,
+        bypass_place_limit: true,
+        bypass_blacklist: true,
+        benefits: runtime.base_benefits(),
         now_epoch: Runtime::now_epoch(),
     };
     let placed = {
@@ -2092,6 +2094,13 @@ async fn cmd_share_mut(
         return;
     }
     let ident = sender_identity(runtime, sender).await;
+    let (share_benefits, bypass_share_limit) = match sender.as_player() {
+        Some(p) => (
+            runtime.effective_benefits_for(&p).await,
+            runtime.bypasses_share_limit(&p).await,
+        ),
+        None => (runtime.base_benefits(), true),
+    };
     let Ok(mut svc) = runtime.service.lock() else {
         return;
     };
@@ -2100,7 +2109,14 @@ async fn cmd_share_mut(
         return;
     };
     if add {
-        match svc.share_add(ws.id, ident.actor_uuid, ident.is_manager, target) {
+        match svc.share_add(
+            ws.id,
+            ident.actor_uuid,
+            ident.is_manager,
+            target,
+            share_benefits.max_shared_per_obelisk,
+            bypass_share_limit,
+        ) {
             Ok(true) => send(
                 sender,
                 &format!("&6[SO]&r &aShared &f{}&a with &f{target}&a.", ws.name),

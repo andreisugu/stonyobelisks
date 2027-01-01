@@ -1,5 +1,6 @@
 //! TOML configuration loading, validation, and self-documenting defaults.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -22,6 +23,88 @@ pub struct Config {
     pub travel: TravelConfig,
     /// Toggleable crafting recipes for survival balance.
     pub recipes: RecipesConfig,
+    /// Optional role-benefit tiers unlocked by permission nodes.
+    pub tiers: BTreeMap<String, TierConfig>,
+}
+
+/// Numeric benefit overrides unlocked by a permission node.
+///
+/// Omitted fields inherit the global config value. Multiple matching tiers are applied in
+/// ascending priority order (higher priority overrides lower priority per field).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TierConfig {
+    /// Permission node that unlocks this tier (defaults to `stonyobelisks:tier.<name>`).
+    pub permission: String,
+    /// Higher-priority tiers override lower-priority tiers when several match.
+    pub priority: i32,
+    /// Override per-player warp cooldown in seconds.
+    pub cooldown_seconds: Option<u64>,
+    /// Override stand-still warmup delay in seconds.
+    pub warmup_seconds: Option<u64>,
+    /// Multiplier applied to computed XP level costs (`0.0` = free, `0.5` = 50% off).
+    pub xp_cost_multiplier: Option<f64>,
+    /// Override Lodestar reuse cooldown in seconds.
+    pub lodestar_cooldown_seconds: Option<u64>,
+    /// Override per-player Obelisk placement cap (`0` = unlimited).
+    pub max_per_player: Option<usize>,
+    /// Override per-player Link Plate placement cap (`0` = unlimited).
+    pub max_link_plates_per_player: Option<usize>,
+    /// Override per-Obelisk shared-player list cap (`0` = unlimited).
+    pub max_shared_per_obelisk: Option<usize>,
+    /// Override minimum horizontal spacing between Obelisks in blocks.
+    pub min_distance_blocks: Option<u32>,
+}
+
+/// Effective numeric values after applying baseline config and matching role tiers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectiveBenefits {
+    /// Per-player warp cooldown in seconds.
+    pub cooldown_seconds: u64,
+    /// Stand-still warmup delay in seconds.
+    pub warmup_seconds: u64,
+    /// Multiplier applied to computed XP costs (`1.0` = full price, `0.0` = free).
+    pub xp_cost_multiplier: f64,
+    /// Lodestar reuse cooldown in seconds.
+    pub lodestar_cooldown_seconds: u64,
+    /// Maximum Obelisks owned per player (`0` = unlimited).
+    pub max_per_player: usize,
+    /// Maximum Link Plates owned per player (`0` = unlimited).
+    pub max_link_plates_per_player: usize,
+    /// Maximum shared players per Obelisk (`0` = unlimited).
+    pub max_shared_per_obelisk: usize,
+    /// Minimum horizontal spacing between Obelisks in blocks.
+    pub min_distance_blocks: u32,
+}
+
+impl TierConfig {
+    /// Applies this tier's configured overrides to `benefits`, leaving unset fields untouched.
+    pub fn apply_to(&self, benefits: &mut EffectiveBenefits) {
+        if let Some(value) = self.cooldown_seconds {
+            benefits.cooldown_seconds = value;
+        }
+        if let Some(value) = self.warmup_seconds {
+            benefits.warmup_seconds = value;
+        }
+        if let Some(value) = self.xp_cost_multiplier {
+            benefits.xp_cost_multiplier = value;
+        }
+        if let Some(value) = self.lodestar_cooldown_seconds {
+            benefits.lodestar_cooldown_seconds = value;
+        }
+        if let Some(value) = self.max_per_player {
+            benefits.max_per_player = value;
+        }
+        if let Some(value) = self.max_link_plates_per_player {
+            benefits.max_link_plates_per_player = value;
+        }
+        if let Some(value) = self.max_shared_per_obelisk {
+            benefits.max_shared_per_obelisk = value;
+        }
+        if let Some(value) = self.min_distance_blocks {
+            benefits.min_distance_blocks = value;
+        }
+    }
 }
 
 /// Standalone policy defaults and non-OP manager list.
@@ -176,7 +259,8 @@ pub struct TravelConfig {
     pub monster_check_radius: f64,
     /// Bring the player's currently ridden vehicle (horse, boat, camel, etc.) along on same-dimension warps.
     pub teleport_ridden_vehicle: bool,
-    /// Cooldown in seconds before a player can trigger a Link Plate again (prevents ping-pong).
+    /// Prevent bounce-looping between warp destination and Link Plate triggers in seconds.
+    /// This is a safety delay: it is intentionally never bypassed by permissions or role tiers.
     pub link_plate_cooldown_seconds: u64,
     /// Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
     pub activators_waive_xp: bool,
@@ -239,7 +323,34 @@ impl Default for RecipesConfig {
 }
 
 impl Config {
-    /// Validates numeric ranges and normalizes dimension names.
+    /// Returns baseline numeric benefits from the global `[travel]` and `[limits]` sections.
+    #[must_use]
+    pub fn base_benefits(&self) -> EffectiveBenefits {
+        EffectiveBenefits {
+            cooldown_seconds: self.travel.cooldown_seconds,
+            warmup_seconds: self.travel.warmup_seconds,
+            xp_cost_multiplier: 1.0,
+            lodestar_cooldown_seconds: self.travel.lodestar_cooldown_seconds,
+            max_per_player: self.limits.max_per_player,
+            max_link_plates_per_player: self.limits.max_link_plates_per_player,
+            max_shared_per_obelisk: self.limits.max_shared_per_obelisk,
+            min_distance_blocks: self.limits.min_distance_blocks,
+        }
+    }
+
+    /// Returns configured tiers sorted in ascending priority order (name breaks ties).
+    #[must_use]
+    pub fn tiers_sorted(&self) -> Vec<(String, TierConfig)> {
+        let mut tiers: Vec<(String, TierConfig)> = self
+            .tiers
+            .iter()
+            .map(|(name, tier)| (name.clone(), tier.clone()))
+            .collect();
+        tiers.sort_by(|a, b| a.1.priority.cmp(&b.1.priority).then_with(|| a.0.cmp(&b.0)));
+        tiers
+    }
+
+    /// Validates numeric ranges, normalizes dimension names, and validates role tiers.
     pub fn validate(&mut self) -> Result<()> {
         if !self.travel.monster_check_radius.is_finite() || self.travel.monster_check_radius < 0.0 {
             return Err(Error::Config(
@@ -254,6 +365,55 @@ impl Config {
             *mgr = mgr.trim().to_owned();
         }
         self.policy.managers.retain(|m| !m.is_empty());
+
+        let mut permissions = BTreeSet::new();
+        for (name, tier) in &mut self.tiers {
+            if name.trim().is_empty() {
+                return Err(Error::Config("tier names must not be empty".to_owned()));
+            }
+            let permission = tier.permission.trim().to_owned();
+            tier.permission = if permission.is_empty() {
+                let safe: String = name
+                    .trim()
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                            c.to_ascii_lowercase()
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                format!("stonyobelisks:tier.{safe}")
+            } else {
+                permission
+            };
+            if tier.permission.is_empty()
+                || tier
+                    .permission
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+                || !tier.permission.contains(':')
+            {
+                return Err(Error::Config(format!(
+                    "tier '{name}' has invalid permission node '{}'",
+                    tier.permission
+                )));
+            }
+            if !permissions.insert(tier.permission.clone()) {
+                return Err(Error::Config(format!(
+                    "duplicate tier permission node '{}'",
+                    tier.permission
+                )));
+            }
+            if let Some(multiplier) = tier.xp_cost_multiplier
+                && (!multiplier.is_finite() || multiplier < 0.0)
+            {
+                return Err(Error::Config(format!(
+                    "tier '{name}' xp_cost_multiplier must be a non-negative finite number"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -364,7 +524,7 @@ block_when_monsters_nearby = true
 monster_check_radius = 8.0
 # Same-dimension only (PumpkinMC does not support cross-dimension entity teleports yet).
 teleport_ridden_vehicle = true
-# Anti-bounce cooldown in seconds between Link Plate triggers.
+# Anti-bounce safety delay in seconds between Link Plate triggers (never bypassed by permissions/tiers).
 link_plate_cooldown_seconds = 4
 # Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
 activators_waive_xp = true
@@ -381,4 +541,114 @@ enable_obelisk_recipes = true
 enable_lodestar = true
 enable_activators = true
 enable_link_plates = true
+
+# Optional role-benefit tiers unlocked by permission nodes. Omitted fields inherit the globals above.
+# Multiple matching tiers apply in ascending priority order; higher priority wins per field.
+# Grant the tier permission (e.g. stonyobelisks:tier.vip) through StonyPerms or another permission plugin.
+# New tier permission nodes are registered at boot, so restart after adding a brand-new tier name.
+#
+# [tiers.vip]
+# permission = "stonyobelisks:tier.vip"
+# priority = 10
+# cooldown_seconds = 2
+# warmup_seconds = 0
+# xp_cost_multiplier = 0.5
+# lodestar_cooldown_seconds = 30
+# max_per_player = 25
+# max_link_plates_per_player = 20
+# max_shared_per_obelisk = 50
+# min_distance_blocks = 16
+#
+# [tiers.mvp]
+# permission = "stonyobelisks:tier.mvp"
+# priority = 20
+# cooldown_seconds = 0
+# warmup_seconds = 0
+# xp_cost_multiplier = 0.0
+# max_per_player = 50
+# max_link_plates_per_player = 40
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, TierConfig};
+
+    #[test]
+    fn tiers_parse_validate_and_apply_in_priority_order() {
+        let mut cfg: Config = toml::from_str(
+            r#"
+[tiers.vip]
+priority = 10
+cooldown_seconds = 2
+xp_cost_multiplier = 0.5
+max_per_player = 25
+
+[tiers.mvp]
+priority = 20
+cooldown_seconds = 0
+max_per_player = 50
+"#,
+        )
+        .expect("tiers parse");
+        cfg.validate().expect("valid tiers");
+        assert_eq!(cfg.tiers["vip"].permission, "stonyobelisks:tier.vip");
+        assert_eq!(cfg.tiers["mvp"].permission, "stonyobelisks:tier.mvp");
+
+        let mut benefits = cfg.base_benefits();
+        for (_, tier) in cfg.tiers_sorted() {
+            tier.apply_to(&mut benefits);
+        }
+        assert_eq!(benefits.cooldown_seconds, 0);
+        assert_eq!(benefits.max_per_player, 50);
+        assert_eq!(benefits.xp_cost_multiplier, 0.5);
+        assert_eq!(benefits.warmup_seconds, cfg.travel.warmup_seconds);
+    }
+
+    #[test]
+    fn tier_validation_rejects_bad_multiplier_and_duplicates() {
+        let mut cfg = Config::default();
+        cfg.tiers.insert(
+            "bad".to_owned(),
+            TierConfig {
+                permission: "stonyobelisks:tier.bad".to_owned(),
+                xp_cost_multiplier: Some(-1.0),
+                ..TierConfig::default()
+            },
+        );
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.tiers.insert(
+            "a".to_owned(),
+            TierConfig {
+                permission: "stonyobelisks:tier.same".to_owned(),
+                ..TierConfig::default()
+            },
+        );
+        cfg.tiers.insert(
+            "b".to_owned(),
+            TierConfig {
+                permission: "stonyobelisks:tier.same".to_owned(),
+                ..TierConfig::default()
+            },
+        );
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn effective_benefits_baseline_matches_global_config() {
+        let cfg = Config::default();
+        let benefits = cfg.base_benefits();
+        assert_eq!(benefits.cooldown_seconds, cfg.travel.cooldown_seconds);
+        assert_eq!(benefits.warmup_seconds, cfg.travel.warmup_seconds);
+        assert_eq!(benefits.xp_cost_multiplier, 1.0);
+        assert_eq!(
+            benefits.lodestar_cooldown_seconds,
+            cfg.travel.lodestar_cooldown_seconds
+        );
+        assert_eq!(
+            benefits.max_link_plates_per_player,
+            cfg.limits.max_link_plates_per_player
+        );
+    }
+}

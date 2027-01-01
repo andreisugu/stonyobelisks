@@ -10,7 +10,7 @@ pub mod recipes;
 pub mod service;
 pub mod storage;
 
-pub use config::Config;
+pub use config::{Config, EffectiveBenefits, TierConfig};
 pub use error::{Error, Result};
 pub use model::{
     BlockCoord, DimensionPos, LinkPlate, LinkPlateVariant, Obelisk, ObeliskVariant, PlayerProfile,

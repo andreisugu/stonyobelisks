@@ -432,6 +432,7 @@ pub async fn open_java_chest_gui(
     let bypass = runtime
         .travel_bypass_for(player, used_gilded_eye && runtime.activators_waive_xp())
         .await;
+    let benefits = runtime.effective_benefits_for(player).await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
         monument::world_key(&player.get_world()),
@@ -478,7 +479,8 @@ pub async fn open_java_chest_gui(
                 let dist = origin_coord
                     .horizontal_distance(&w.pos.coord)
                     .map(|d| d.round() as u32);
-                let xp = svc.compute_xp_cost(cross, dist, &bypass);
+                let xp =
+                    svc.compute_xp_cost_with(cross, dist, &bypass, benefits.xp_cost_multiplier);
                 (xp, cross, dist)
             })
             .collect();
@@ -1410,6 +1412,7 @@ async fn open_bedrock_obelisk_form(
     let bypass = runtime
         .travel_bypass_for(player, used_gilded_eye && runtime.activators_waive_xp())
         .await;
+    let benefits = runtime.effective_benefits_for(player).await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
         monument::world_key(&player.get_world()),
@@ -1447,7 +1450,7 @@ async fn open_bedrock_obelisk_form(
                 let dist = origin_coord
                     .horizontal_distance(&w.pos.coord)
                     .map(|d| d.round() as u32);
-                svc.compute_xp_cost(cross, dist, &bypass)
+                svc.compute_xp_cost_with(cross, dist, &bypass, benefits.xp_cost_multiplier)
             })
             .collect();
         (
@@ -1852,6 +1855,8 @@ pub async fn handle_bedrock_form_response(
             let can_public = runtime.can_public_visibility(player).await;
             let can_edit_prot = runtime.can_edit_protection(player).await;
             let can_edit_share = runtime.can_edit_share(player).await;
+            let share_benefits = runtime.effective_benefits_for(player).await;
+            let bypass_share_limit = runtime.bypasses_share_limit(player).await;
             if can_edit_vis
                 && parsed.visibility == Visibility::Public
                 && !can_public
@@ -1964,7 +1969,14 @@ pub async fn handle_bedrock_form_response(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        let _ = svc.share_add(obelisk_id, Some(player_uuid), is_manager, entry);
+                        let _ = svc.share_add(
+                            obelisk_id,
+                            Some(player_uuid),
+                            is_manager,
+                            entry,
+                            share_benefits.max_shared_per_obelisk,
+                            bypass_share_limit,
+                        );
                     }
                 }
                 svc.get_obelisk(obelisk_id).cloned()

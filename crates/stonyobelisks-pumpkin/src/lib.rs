@@ -51,14 +51,73 @@ pub(crate) const MANAGE_PERM: &str = "stonyobelisks:manage";
 pub(crate) const ADMIN_PERM: &str = "stonyobelisks:admin";
 /// Bypass XP warp costs.
 pub(crate) const BYPASS_COST_PERM: &str = "stonyobelisks:bypass.cost";
-/// Bypass warp & Lodestar cooldowns and warmups.
+/// Bypass warp cooldown and Lodestar recharge cooldown (never the Link Plate anti-bounce delay).
 pub(crate) const BYPASS_COOLDOWN_PERM: &str = "stonyobelisks:bypass.cooldown";
-/// Bypass cross-dimension restrictions and dimension blacklists.
+/// Skip the stand-still warp warmup.
+pub(crate) const BYPASS_WARMUP_PERM: &str = "stonyobelisks:bypass.warmup";
+/// Parent alias implying both dimension bypasses (`cross_dimension` + `blacklist`).
 pub(crate) const BYPASS_DIMENSION_PERM: &str = "stonyobelisks:bypass.dimension";
-/// Bypass combat tag and nearby monster restrictions.
+/// Allow cross-dimension warps when disabled server-wide.
+pub(crate) const BYPASS_CROSS_DIMENSION_PERM: &str = "stonyobelisks:bypass.cross_dimension";
+/// Ignore the dimension blacklist for warps and placement.
+pub(crate) const BYPASS_BLACKLIST_PERM: &str = "stonyobelisks:bypass.blacklist";
+/// Bypass the combat-tag warp restriction.
 pub(crate) const BYPASS_COMBAT_PERM: &str = "stonyobelisks:bypass.combat";
-/// Bypass per-player and server-wide Obelisk placement limits.
+/// Bypass the nearby-hostile-mob warp restriction.
+pub(crate) const BYPASS_MONSTERS_PERM: &str = "stonyobelisks:bypass.monsters";
+/// Parent alias implying all cap bypasses (`place_limit` + `plate_limit` + `share_limit`).
 pub(crate) const BYPASS_LIMIT_PERM: &str = "stonyobelisks:bypass.limit";
+/// Bypass per-player and server-wide Obelisk caps.
+pub(crate) const BYPASS_PLACE_LIMIT_PERM: &str = "stonyobelisks:bypass.place_limit";
+/// Bypass the per-player Link Plate cap.
+pub(crate) const BYPASS_PLATE_LIMIT_PERM: &str = "stonyobelisks:bypass.plate_limit";
+/// Bypass the per-Obelisk share-list cap.
+pub(crate) const BYPASS_SHARE_LIMIT_PERM: &str = "stonyobelisks:bypass.share_limit";
+/// Use Lodestars (checked together with `stonyobelisks:use`).
+pub(crate) const USE_LODESTAR_PERM: &str = "stonyobelisks:use.lodestar";
+/// Use Gilded Eyes (checked together with `stonyobelisks:use`).
+pub(crate) const USE_GILDED_EYE_PERM: &str = "stonyobelisks:use.gilded_eye";
+/// Use Recall Shards (checked together with `stonyobelisks:use`).
+pub(crate) const USE_RECALL_SHARD_PERM: &str = "stonyobelisks:use.recall_shard";
+/// Use Bound Pearls (checked together with `stonyobelisks:use`).
+pub(crate) const USE_BOUND_PEARL_PERM: &str = "stonyobelisks:use.bound_pearl";
+/// Open and travel via physical Obelisks (checked together with `stonyobelisks:use`).
+pub(crate) const USE_OBELISKS_PERM: &str = "stonyobelisks:use.obelisks";
+/// Trigger Link Plates (checked together with `stonyobelisks:use`).
+pub(crate) const USE_LINK_PLATES_PERM: &str = "stonyobelisks:use.link_plates";
+
+/// Every static permission node, primed on player join so observation-based permission
+/// catalogs (older StonyPerms versions) discover them without waiting for real checks.
+pub(crate) const ALL_STATIC_PERMS: &[&str] = &[
+    USE_PERM,
+    PLACE_PERM,
+    EDIT_VISIBILITY_PERM,
+    EDIT_PROTECTION_PERM,
+    EDIT_SHARE_PERM,
+    VISIBILITY_PUBLIC_PERM,
+    COMMAND_WARP_PERM,
+    COMMAND_MENU_PERM,
+    BYPASS_COST_PERM,
+    BYPASS_COOLDOWN_PERM,
+    BYPASS_WARMUP_PERM,
+    BYPASS_DIMENSION_PERM,
+    BYPASS_CROSS_DIMENSION_PERM,
+    BYPASS_BLACKLIST_PERM,
+    BYPASS_COMBAT_PERM,
+    BYPASS_MONSTERS_PERM,
+    BYPASS_LIMIT_PERM,
+    BYPASS_PLACE_LIMIT_PERM,
+    BYPASS_PLATE_LIMIT_PERM,
+    BYPASS_SHARE_LIMIT_PERM,
+    USE_LODESTAR_PERM,
+    USE_GILDED_EYE_PERM,
+    USE_RECALL_SHARD_PERM,
+    USE_BOUND_PEARL_PERM,
+    USE_OBELISKS_PERM,
+    USE_LINK_PLATES_PERM,
+    MANAGE_PERM,
+    ADMIN_PERM,
+];
 
 struct StonyObelisksPlugin {
     runtime: OnceLock<Arc<Runtime>>,
@@ -97,6 +156,7 @@ impl Plugin for StonyObelisksPlugin {
 
         let recipes_cfg = config.recipes.clone();
         let boot_policy = config.policy.clone();
+        let boot_tiers = config.tiers.clone();
         let runtime = match Runtime::new(context.get_server(), config, data_folder) {
             Ok(rt) => Arc::new(rt),
             Err(err) => {
@@ -108,7 +168,7 @@ impl Plugin for StonyObelisksPlugin {
             return Err("stonyobelisks is already loaded".to_owned());
         }
 
-        register_permissions(&context, &boot_policy)?;
+        register_permissions(&context, &boot_policy, &boot_tiers)?;
         items::register_recipes(&context.get_recipe_manager(), &recipes_cfg).await;
 
         for name in COMMAND_NAMES {
@@ -282,6 +342,7 @@ fn policy_default(allow: bool) -> PermissionDefault {
 fn register_permissions(
     context: &Context,
     policy: &stonyobelisks_core::config::PolicyConfig,
+    tiers: &std::collections::BTreeMap<String, stonyobelisks_core::TierConfig>,
 ) -> Result<()> {
     let perms = [
         (
@@ -340,26 +401,126 @@ fn register_permissions(
         ),
         (
             BYPASS_COOLDOWN_PERM,
-            "Bypass warp cooldowns and warmups",
+            "Bypass warp cooldown and Lodestar recharge cooldown (never the Link Plate anti-bounce delay)",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            BYPASS_WARMUP_PERM,
+            "Skip the stand-still warp warmup",
             PermissionDefault::Op(PermissionLevel::Two),
             Vec::new(),
         ),
         (
             BYPASS_DIMENSION_PERM,
-            "Bypass cross-dimension rules and dimension blacklists",
+            "Bypass all dimension travel restrictions (implies cross_dimension + blacklist)",
+            PermissionDefault::Op(PermissionLevel::Two),
+            vec![
+                PermissionChild {
+                    node: BYPASS_CROSS_DIMENSION_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_BLACKLIST_PERM.to_owned(),
+                    value: true,
+                },
+            ],
+        ),
+        (
+            BYPASS_CROSS_DIMENSION_PERM,
+            "Allow cross-dimension warps when disabled server-wide",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            BYPASS_BLACKLIST_PERM,
+            "Ignore the dimension blacklist for warps and placement",
             PermissionDefault::Op(PermissionLevel::Two),
             Vec::new(),
         ),
         (
             BYPASS_COMBAT_PERM,
-            "Bypass combat-tag and nearby-monster warp checks",
+            "Bypass the combat-tag warp restriction",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            BYPASS_MONSTERS_PERM,
+            "Bypass the nearby-hostile-mob warp restriction",
             PermissionDefault::Op(PermissionLevel::Two),
             Vec::new(),
         ),
         (
             BYPASS_LIMIT_PERM,
-            "Bypass per-player and server-wide Obelisk placement limits",
+            "Bypass all placement and share caps (implies place_limit + plate_limit + share_limit)",
             PermissionDefault::Op(PermissionLevel::Two),
+            vec![
+                PermissionChild {
+                    node: BYPASS_PLACE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_PLATE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_SHARE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+            ],
+        ),
+        (
+            BYPASS_PLACE_LIMIT_PERM,
+            "Bypass per-player and server-wide Obelisk caps",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            BYPASS_PLATE_LIMIT_PERM,
+            "Bypass the per-player Link Plate cap",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            BYPASS_SHARE_LIMIT_PERM,
+            "Bypass the per-Obelisk share-list cap",
+            PermissionDefault::Op(PermissionLevel::Two),
+            Vec::new(),
+        ),
+        (
+            USE_LODESTAR_PERM,
+            "Use Lodestars (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            USE_GILDED_EYE_PERM,
+            "Use Gilded Eyes (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            USE_RECALL_SHARD_PERM,
+            "Use Recall Shards (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            USE_BOUND_PEARL_PERM,
+            "Use Bound Pearls (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            USE_OBELISKS_PERM,
+            "Open and travel via physical Obelisks (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
+            Vec::new(),
+        ),
+        (
+            USE_LINK_PLATES_PERM,
+            "Trigger Link Plates (requires stonyobelisks:use)",
+            PermissionDefault::Allow,
             Vec::new(),
         ),
         (
@@ -419,6 +580,58 @@ fn register_permissions(
                     node: BYPASS_LIMIT_PERM.to_owned(),
                     value: true,
                 },
+                PermissionChild {
+                    node: BYPASS_WARMUP_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_CROSS_DIMENSION_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_BLACKLIST_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_MONSTERS_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_PLACE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_PLATE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: BYPASS_SHARE_LIMIT_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_LODESTAR_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_GILDED_EYE_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_RECALL_SHARD_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_BOUND_PEARL_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_OBELISKS_PERM.to_owned(),
+                    value: true,
+                },
+                PermissionChild {
+                    node: USE_LINK_PLATES_PERM.to_owned(),
+                    value: true,
+                },
             ],
         ),
         (
@@ -439,6 +652,20 @@ fn register_permissions(
                 description: description.to_owned(),
                 default,
                 children,
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Role-tier nodes from config.toml `[tiers.*]`; denied by default so benefits are opt-in.
+    for (name, tier) in tiers {
+        context
+            .register_permission(&Permission {
+                node: tier.permission.clone(),
+                description: format!(
+                    "Role tier '{name}': numeric benefits from config.toml [tiers.{name}]"
+                ),
+                default: PermissionDefault::Deny,
+                children: Vec::new(),
             })
             .map_err(|e| e.to_string())?;
     }

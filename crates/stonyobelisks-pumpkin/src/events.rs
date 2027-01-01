@@ -29,7 +29,10 @@ use crate::items;
 use crate::monument;
 use crate::runtime::{CraftingSession, Runtime, SignPromptAction};
 use crate::ui;
-use crate::{PLACE_PERM, USE_PERM};
+use crate::{
+    PLACE_PERM, USE_BOUND_PEARL_PERM, USE_GILDED_EYE_PERM, USE_LINK_PLATES_PERM, USE_LODESTAR_PERM,
+    USE_OBELISKS_PERM, USE_RECALL_SHARD_PERM,
+};
 
 /// Forces an unconditional client slot packet on tick +1 so a cancelled placement never hides
 /// the player's held item client-side (`inv.sync()` is diff-only in Pumpkin).
@@ -112,7 +115,9 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 }
 
                 let is_manager = self.runtime.is_manager(&ev.player).await;
-                let bypass_limit = self.runtime.bypasses_limit(&ev.player).await;
+                let bypass_place_limit = self.runtime.bypasses_place_limit(&ev.player).await;
+                let bypass_blacklist = self.runtime.bypasses_blacklist(&ev.player).await;
+                let benefits = self.runtime.effective_benefits_for(&ev.player).await;
                 let (allow_anvil, pedestal_icon, display_nameplates) = {
                     let Ok(svc) = self.runtime.service.lock() else {
                         return;
@@ -145,7 +150,9 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     owner_uuid: Some(player_uuid),
                     owner_name: player_name,
                     is_manager,
-                    bypass_limit,
+                    bypass_place_limit,
+                    bypass_blacklist,
+                    benefits,
                     now_epoch: Runtime::now_epoch(),
                 };
 
@@ -238,7 +245,8 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     return;
                 }
                 let is_manager = self.runtime.is_manager(&ev.player).await;
-                let bypass_limit = self.runtime.bypasses_limit(&ev.player).await;
+                let bypass_plate_limit = self.runtime.bypasses_plate_limit(&ev.player).await;
+                let benefits = self.runtime.effective_benefits_for(&ev.player).await;
                 let placed = {
                     let Ok(mut svc) = self.runtime.service.lock() else {
                         return;
@@ -253,7 +261,8 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                         player_name,
                         identified.custom_name,
                         is_manager,
-                        bypass_limit,
+                        bypass_plate_limit,
+                        benefits.max_link_plates_per_player,
                         Runtime::now_epoch(),
                     )
                 };
@@ -677,9 +686,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             };
 
             if let Some(ws) = ws {
-                if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !self.runtime.is_manager(&ev.player).await
-                {
+                if !self.runtime.can_use(&ev.player, USE_OBELISKS_PERM).await {
                     Runtime::send_player(
                         &ev.player,
                         "&6[SO]&r &cYou do not have permission to use Obelisks.",
@@ -694,6 +701,15 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     && info.kind == TravelItemKind::BoundPearl
                     && let Some(stack) = held_item
                 {
+                    if !self.runtime.can_use(&ev.player, USE_BOUND_PEARL_PERM).await {
+                        Runtime::send_player(
+                            &ev.player,
+                            "&6[SO]&r &cYou do not have permission to use Bound Pearls.",
+                        );
+                        ev.cancelled = true;
+                        let _ = event.set(ev);
+                        return;
+                    }
                     let now_ms = Runtime::now_millis();
                     let recently_bound =
                         self.runtime
@@ -788,9 +804,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
         let Some(held_info) = held_id else { return };
         match held_info.kind {
             TravelItemKind::Lodestar => {
-                if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !self.runtime.is_manager(&ev.player).await
-                {
+                if !self.runtime.can_use(&ev.player, USE_LODESTAR_PERM).await {
                     Runtime::send_player(
                         &ev.player,
                         "&6[SO]&r &cYou do not have permission to use Lodestars.",
@@ -822,9 +836,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let _ = event.set(ev);
             }
             TravelItemKind::GildedEye => {
-                if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !self.runtime.is_manager(&ev.player).await
-                {
+                if !self.runtime.can_use(&ev.player, USE_GILDED_EYE_PERM).await {
                     Runtime::send_player(
                         &ev.player,
                         "&6[SO]&r &cYou do not have permission to use Gilded Eyes.",
@@ -838,8 +850,10 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let _ = event.set(ev);
             }
             TravelItemKind::RecallShard => {
-                if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !self.runtime.is_manager(&ev.player).await
+                if !self
+                    .runtime
+                    .can_use(&ev.player, USE_RECALL_SHARD_PERM)
+                    .await
                 {
                     Runtime::send_player(
                         &ev.player,
@@ -884,9 +898,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let _ = event.set(ev);
             }
             TravelItemKind::BoundPearl => {
-                if !ev.player.has_permission(USE_PERM.to_owned()).await
-                    && !self.runtime.is_manager(&ev.player).await
-                {
+                if !self.runtime.can_use(&ev.player, USE_BOUND_PEARL_PERM).await {
                     Runtime::send_player(
                         &ev.player,
                         "&6[SO]&r &cYou do not have permission to use Bound Pearls.",
@@ -1644,6 +1656,8 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                     let mut added = Vec::new();
                     let mut removed = Vec::new();
                     let mut last_err = None;
+                    let share_benefits = self.runtime.effective_benefits_for(&ev.player).await;
+                    let bypass_share_limit = self.runtime.bypasses_share_limit(&ev.player).await;
                     if let Ok(mut svc) = self.runtime.service.lock() {
                         for op in ops {
                             match op {
@@ -1665,6 +1679,8 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                                         Some(player_uuid),
                                         is_manager,
                                         &name,
+                                        share_benefits.max_shared_per_obelisk,
+                                        bypass_share_limit,
                                     ) {
                                         Ok(true) => added.push(name),
                                         Ok(false) => {}
@@ -1909,9 +1925,7 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
             cds.insert(player_uuid, now);
         }
 
-        if !self.runtime.is_manager(&ev.player).await
-            && !ev.player.has_permission(USE_PERM.to_owned()).await
-        {
+        if !self.runtime.can_use(&ev.player, USE_LINK_PLATES_PERM).await {
             Runtime::send_actionbar(
                 &ev.player,
                 "&cYou do not have permission to use Link Plates.",
@@ -1948,6 +1962,8 @@ impl EventHandler<PlayerJoinEvent> for OnPlayerJoin {
         if let Ok(mut svc) = self.runtime.service.lock() {
             let _ = svc.touch_player(uuid, &name);
         }
+        // Prime every permission node once so observation-based catalogs discover them all.
+        self.runtime.prime_permissions(&ev.player).await;
     }
 }
 

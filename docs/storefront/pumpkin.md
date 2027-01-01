@@ -83,11 +83,12 @@ Root command: **`/obelisks`** (aliases: **`/so`**, **`/obelisk`**, **`/stonyobel
 
 **No permissions plugin required:** Out of the box, `[policy]` in `config.toml` controls whether non-OP players can use `/obelisks warp`, `/obelisks menu`, `Public` visibility, or edit visibility/protection/sharing, and lets you list non-OP `managers = ["YourName"]`.
 
-If you run a permissions plugin (such as StonyPerms), all **15** nodes register automatically with defaults seeded from `[policy]`:
+If you run a permissions plugin (such as StonyPerms), all **28** static nodes register automatically (plus one per configured role tier) with defaults seeded from `[policy]`:
 
-- **Player defaults (`allow`):** `stonyobelisks:use`, `stonyobelisks:place` *(placing crafted Obelisks & Link Plates)*, `stonyobelisks:edit.visibility`, `stonyobelisks:edit.protection`, `stonyobelisks:edit.share`
-- **Staff & VIP toggles (`op 2`):** `stonyobelisks:visibility.public`, `stonyobelisks:command.warp`, `stonyobelisks:command.menu`, `stonyobelisks:bypass.cost` *(free XP)*, `stonyobelisks:bypass.cooldown` *(skip cooldowns/warmups)*, `stonyobelisks:bypass.dimension` *(skip cross-dim & blacklists)*, `stonyobelisks:bypass.combat` *(skip combat/mob checks)*, `stonyobelisks:bypass.limit` *(skip placement caps)*
-- **Admin hierarchy (`op 3`):** `stonyobelisks:manage` *(implies all 13 nodes above + full management)*, `stonyobelisks:admin` *(implies `manage` + `rebuild` and `reload`)*
+- **Player defaults (`allow`):** `stonyobelisks:use`, `stonyobelisks:place` *(placing crafted Obelisks & Link Plates)*, `stonyobelisks:edit.visibility`, `stonyobelisks:edit.protection`, `stonyobelisks:edit.share`, and per-item `stonyobelisks:use.lodestar` / `use.gilded_eye` / `use.recall_shard` / `use.bound_pearl` / `use.obelisks` / `use.link_plates` *(deny one to remove just that item from a role)*
+- **Staff & VIP toggles (`op 2`):** `stonyobelisks:visibility.public`, `stonyobelisks:command.warp`, `stonyobelisks:command.menu`, `stonyobelisks:bypass.cost` *(free XP)*, `stonyobelisks:bypass.cooldown` *(skip warp & Lodestar cooldowns)*, `stonyobelisks:bypass.warmup` *(skip stand-still warmup)*, `stonyobelisks:bypass.dimension` *(alias for the two below)*, `stonyobelisks:bypass.cross_dimension`, `stonyobelisks:bypass.blacklist`, `stonyobelisks:bypass.combat` *(combat tag)*, `stonyobelisks:bypass.monsters` *(nearby mobs)*, `stonyobelisks:bypass.limit` *(alias for the three below)*, `stonyobelisks:bypass.place_limit`, `stonyobelisks:bypass.plate_limit`, `stonyobelisks:bypass.share_limit`
+- **Admin hierarchy (`op 3`):** `stonyobelisks:manage` *(implies all 26 nodes above + full management)*, `stonyobelisks:admin` *(implies `manage` + `rebuild` and `reload`)*
+- **Role tiers (sellable ranks):** `[tiers.<name>]` sections in `config.toml` override numeric benefits (cooldowns, warmup, XP cost multiplier, caps, spacing) for players holding `stonyobelisks:tier.<name>` — e.g. a VIP rank with half XP costs and a 2s cooldown. Tier nodes are denied by default; grant them per group/rank. The Link Plate anti-bounce delay is a safety mechanism and is never bypassed by permissions or tiers.
 
 ## Privacy, Sandbox & Good to Know
 
