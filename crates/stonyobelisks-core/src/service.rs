@@ -910,6 +910,28 @@ impl ObeliskService {
         } else {
             format!("minecraft:{trimmed}")
         };
+        // Registry keys only allow [a-z0-9_.-] in the namespace and
+        // [a-z0-9_/.-] in the path (same charset Pumpkin's item argument
+        // parser accepts). Reject anything else so a greedy command arg or
+        // free-form Bedrock input cannot store a garbage icon string.
+        let valid_key = normalized
+            .split_once(':')
+            .map(|(ns, path)| {
+                !ns.is_empty()
+                    && !path.is_empty()
+                    && ns
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c))
+                    && path
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_/.-".contains(c))
+            })
+            .unwrap_or(false);
+        if !valid_key {
+            return Err(Error::InvalidName(format!(
+                "invalid icon item id '{normalized}': expected a registry key like minecraft:beacon"
+            )));
+        }
         let current = self
             .snapshot
             .obelisks
@@ -1993,6 +2015,26 @@ mod tests {
             svc.set_icon(ws.id, Some(alice), false, "minecraft:air")
                 .is_err()
         );
+
+        // Garbage input (e.g. greedy command arg swallowing extra words) is rejected.
+        assert!(
+            svc.set_icon(ws.id, Some(alice), false, "total garbage item")
+                .is_err()
+        );
+        assert!(
+            svc.set_icon(ws.id, Some(alice), false, "minecraft:total garbage")
+                .is_err()
+        );
+        assert!(svc.set_icon(ws.id, Some(alice), false, ":beacon").is_err());
+        assert!(
+            svc.set_icon(ws.id, Some(alice), false, "minecraft:")
+                .is_err()
+        );
+        // Valid namespaced and plain keys still pass.
+        let updated = svc
+            .set_icon(ws.id, Some(alice), false, "minecraft:chiseled_stone_bricks")
+            .expect("namespaced icon");
+        assert_eq!(updated.icon_item, "minecraft:chiseled_stone_bricks");
     }
 
     #[test]

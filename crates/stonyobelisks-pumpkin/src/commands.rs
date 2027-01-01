@@ -255,8 +255,12 @@ pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
             runtime: runtime.clone(),
             fixed_mode: Some("reset"),
         }))
+        // Greedy (not SingleWord) so namespaced IDs like `minecraft:beacon` parse:
+        // Brigadier's unquoted-string whitelist excludes `:`, and Pumpkin's wasm
+        // host drops `ArgumentType::Item` results (no ItemStack downcast in
+        // build_consumed_args_from_context), so a typed item arg would arrive empty.
         .then(
-            CommandNode::argument("item", &ArgumentType::String(StringType::SingleWord))
+            CommandNode::argument("item", &ArgumentType::String(StringType::Greedy))
                 .suggest(StaticSuggest(CURATED_ICONS))
                 .execute(IconExec {
                     runtime: runtime.clone(),
@@ -817,7 +821,7 @@ impl CommandHandler for IconExec {
         let mode = self
             .fixed_mode
             .map(ToOwned::to_owned)
-            .or_else(|| arg_string(&args, "item"));
+            .or_else(|| arg_string(&args, "item").map(|s| strip_outer_quotes(&s)));
         cmd_icon(&self.runtime, &sender, &ws_name, mode.as_deref()).await;
         Ok(1)
     }
@@ -984,10 +988,18 @@ impl CommandSuggestionHandler for StaticSuggest {
         _server: Server,
         req: SuggestionRequest,
     ) -> CommandSuggestions {
+        // Strip a leading `minecraft:` from the typed prefix so namespaced
+        // input (`minecraft:b`) still completes against plain-name candidates.
+        let remaining = req
+            .remaining
+            .trim_start()
+            .strip_prefix("minecraft:")
+            .unwrap_or(req.remaining.trim_start())
+            .to_owned();
         let values = self
             .0
             .iter()
-            .filter(|c| matches_suggestion_prefix(c, &req.remaining))
+            .filter(|c| matches_suggestion_prefix(c, &remaining))
             .map(|c| CommandSuggestion {
                 value: (*c).to_owned(),
                 tooltip: None,
