@@ -9,11 +9,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 pub enum Error {
     /// Requested waystone could not be found.
-    #[error("waystone not found")]
+    #[error("obelisk not found")]
     WaystoneNotFound,
 
     /// Requested warp plate could not be found.
-    #[error("warp plate not found")]
+    #[error("link plate not found")]
     WarpPlateNotFound,
 
     /// Name failed validation (empty, too long, or invalid characters).
@@ -21,7 +21,7 @@ pub enum Error {
     InvalidName(String),
 
     /// Another waystone with the same normalized name already exists.
-    #[error("a waystone named '{0}' already exists")]
+    #[error("a obelisk named '{0}' already exists")]
     DuplicateName(String),
 
     /// Waystone cannot be placed here (limit, distance, dimension, or space).

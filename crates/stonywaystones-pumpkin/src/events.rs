@@ -93,7 +93,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to place Waystones.",
+                        "&6[SW]&r &cYou do not have permission to place Obelisks.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -103,7 +103,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 if !monument::top_space_is_clear(&world, &coord) {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cNeed 1 empty block directly above to build a Waystone.",
+                        "&6[SW]&r &cNeed 1 empty block directly above to build an Obelisk.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -205,7 +205,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 Runtime::send_player(
                                     &p,
                                     &format!(
-                                        "&6[SW]&r &aPlaced Waystone &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
+                                        "&6[SW]&r &aPlaced Obelisk &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
                                         ws_clone.name,
                                         ws_clone.visibility.label()
                                     ),
@@ -230,7 +230,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to place Warp Plates.",
+                        "&6[SW]&r &cYou do not have permission to place Link Plates.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -298,7 +298,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 Runtime::send_player(
                                     &p,
                                     &format!(
-                                        "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Waystone.",
+                                        "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Obelisk.",
                                         plate_clone.name
                                     ),
                                 );
@@ -407,7 +407,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &eRemoved Waystone &f{}&e.", removed.name),
+                            &format!("&6[SW]&r &eRemoved Obelisk &f{}&e.", removed.name),
                         );
                     }
                     ev.should_drop = false;
@@ -504,7 +504,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 if let Some(ref p) = ev.player {
                     Runtime::send_player(
                         p,
-                        "&6[SW]&r &cYou cannot break the block beneath a protected Warp Plate.",
+                        "&6[SW]&r &cYou cannot break the block beneath a protected Link Plate.",
                     );
                 }
                 ev.cancelled = true;
@@ -682,7 +682,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Waystones.",
+                        "&6[SW]&r &cYou do not have permission to use Obelisks.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -716,7 +716,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                         monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &aBound scroll to Waystone &f{}&a.", ws.name),
+                            &format!("&6[SW]&r &aBound Pearl to Obelisk &f{}&a.", ws.name),
                         );
                     }
                     ev.cancelled = true;
@@ -736,7 +736,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                     Runtime::send_player(
                         &ev.player,
-                        &format!("&6[SW]&r &aDiscovered Waystone &f&l{}&a!", ws.name),
+                        &format!("&6[SW]&r &aDiscovered Obelisk &f&l{}&a!", ws.name),
                     );
                 }
 
@@ -762,7 +762,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 if !is_manager && plate.owner_uuid != Some(player_uuid) {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cOnly the Warp Plate owner or a manager can link it.",
+                        "&6[SW]&r &cOnly the Link Plate owner or a manager can link it.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -793,7 +793,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Warp Stones.",
+                        "&6[SW]&r &cYou do not have permission to use Lodestars.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -810,9 +810,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     if rem > 0 {
                         Runtime::send_player(
                             &ev.player,
-                            &format!(
-                                "&6[SW]&r &cYour Warp Stone is recharging ({rem}s remaining)."
-                            ),
+                            &format!("&6[SW]&r &cYour Lodestar is recharging ({rem}s remaining)."),
                         );
                         ev.cancelled = true;
                         let _ = event.set(ev);
@@ -829,7 +827,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Warp Scrolls.",
+                        "&6[SW]&r &cYou do not have permission to use Gilded Eyes.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -845,7 +843,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Return Scrolls.",
+                        "&6[SW]&r &cYou do not have permission to use Recall Shards.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -860,7 +858,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let Some(target_id) = last_ws else {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou have no recent Waystone to return to yet.",
+                        "&6[SW]&r &cYou have no recent Obelisk to return to yet.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -891,7 +889,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Bound Scrolls.",
+                        "&6[SW]&r &cYou do not have permission to use Bound Pearls.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -900,7 +898,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let Some(target_id) = held_info.bound_id else {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &eThis Bound Scroll is unbound — sneak + right-click a Waystone to bind it.",
+                        "&6[SW]&r &eThis Bound Pearl is unbound — sneak + right-click an Obelisk to bind it.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -1613,7 +1611,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                             );
                             Runtime::send_player(
                                 &ev.player,
-                                &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
+                                &format!("&6[SW]&r &aRenamed Obelisk to &f{}&a.", ws.name),
                             );
                         }
                         Some(Err(err)) => {
@@ -1916,7 +1914,7 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
         {
             Runtime::send_actionbar(
                 &ev.player,
-                "&cYou do not have permission to use Warp Plates.",
+                "&cYou do not have permission to use Link Plates.",
             );
             return;
         }

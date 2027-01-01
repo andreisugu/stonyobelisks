@@ -78,20 +78,20 @@ pub async fn open_java_recipes_gui(
         1 => {
             let v_idx = variant_idx % WaystoneVariant::ALL.len();
             let v = WaystoneVariant::ALL[v_idx];
-            let base = v.craft_ingredient();
+            let base = v.base_block();
             let grid: [Option<&str>; 9] = [
                 None,
-                Some("minecraft:amethyst_shard"),
+                Some(v.item_material()),
                 None,
-                Some("minecraft:ender_eye"),
+                Some(base),
+                Some("minecraft:ender_pearl"),
+                Some(base),
+                Some("minecraft:obsidian"),
                 Some("minecraft:lodestone"),
-                Some("minecraft:ender_eye"),
-                Some(base),
-                Some(base),
-                Some(base),
+                Some("minecraft:obsidian"),
             ];
             (
-                format!("&8&lRecipes: Waystones &8({page}/{RECIPE_TOTAL_PAGES})"),
+                format!("&8&lRecipes: Obelisks &8({page}/{RECIPE_TOTAL_PAGES})"),
                 format!("&b{}", v.display_name()),
                 true,
                 grid,
@@ -103,20 +103,20 @@ pub async fn open_java_recipes_gui(
         2 => {
             let v_idx = variant_idx % WarpPlateVariant::ALL.len();
             let v = WarpPlateVariant::ALL[v_idx];
-            let base = v.craft_ingredient();
+            let plate = v.item_material();
             let grid: [Option<&str>; 9] = [
                 None,
-                Some("minecraft:amethyst_shard"),
-                None,
-                Some(base),
                 Some("minecraft:ender_pearl"),
-                Some(base),
-                Some(base),
-                Some(base),
-                Some(base),
+                None,
+                Some("minecraft:redstone"),
+                Some(plate),
+                Some("minecraft:redstone"),
+                None,
+                None,
+                None,
             ];
             (
-                format!("&8&lRecipes: Warp Plates &8({page}/{RECIPE_TOTAL_PAGES})"),
+                format!("&8&lRecipes: Link Plates &8({page}/{RECIPE_TOTAL_PAGES})"),
                 format!("&d{}", v.display_name()),
                 true,
                 grid,
@@ -126,79 +126,79 @@ pub async fn open_java_recipes_gui(
             )
         }
         3 => (
-            format!("&8&lRecipes: Warp Stone &8({page}/{RECIPE_TOTAL_PAGES})"),
-            "&dWarp Stone".to_owned(),
+            format!("&8&lRecipes: Lodestar &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&dLodestar".to_owned(),
             true,
             [
-                None,
-                Some("minecraft:amethyst_shard"),
-                None,
-                Some("minecraft:amethyst_shard"),
+                Some("minecraft:gold_ingot"),
                 Some("minecraft:ender_eye"),
+                Some("minecraft:gold_ingot"),
                 Some("minecraft:amethyst_shard"),
-                None,
-                Some("minecraft:diamond"),
-                None,
+                Some("minecraft:compass"),
+                Some("minecraft:amethyst_shard"),
+                Some("minecraft:gold_ingot"),
+                Some("minecraft:obsidian"),
+                Some("minecraft:gold_ingot"),
             ],
             TravelItemKind::WarpStone,
             1u8,
             None,
         ),
         4 => (
-            format!("&8&lRecipes: Warp Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
-            "&eWarp Scroll (x3)".to_owned(),
+            format!("&8&lRecipes: Gilded Eye &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&eGilded Eye".to_owned(),
             true,
             [
-                Some("minecraft:gold_nugget"),
-                Some("minecraft:amethyst_shard"),
-                Some("minecraft:gold_nugget"),
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
-                None,
-                Some("minecraft:ender_pearl"),
-                None,
+                Some("minecraft:lapis_lazuli"),
+                Some("minecraft:gold_ingot"),
+                Some("minecraft:lapis_lazuli"),
+                Some("minecraft:gold_ingot"),
+                Some("minecraft:ender_eye"),
+                Some("minecraft:gold_ingot"),
+                Some("minecraft:lapis_lazuli"),
+                Some("minecraft:gold_ingot"),
+                Some("minecraft:lapis_lazuli"),
             ],
             TravelItemKind::WarpScroll,
-            3u8,
+            1u8,
             None,
         ),
         5 => (
-            format!("&8&lRecipes: Return Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
-            "&aReturn Scroll (x3)".to_owned(),
-            false,
+            format!("&8&lRecipes: Recall Shard &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&aRecall Shard (x2)".to_owned(),
+            true,
             [
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
+                None,
+                Some("minecraft:amethyst_shard"),
+                None,
+                Some("minecraft:amethyst_shard"),
                 Some("minecraft:ender_pearl"),
-                Some("minecraft:compass"),
+                Some("minecraft:amethyst_shard"),
                 None,
-                None,
-                None,
+                Some("minecraft:amethyst_shard"),
                 None,
             ],
             TravelItemKind::ReturnScroll,
-            3u8,
+            2u8,
             None,
         ),
         _ => (
-            format!("&8&lRecipes: Bound Scroll &8({page}/{RECIPE_TOTAL_PAGES})"),
-            "&bBound Scroll (x3)".to_owned(),
-            false,
+            format!("&8&lRecipes: Bound Pearl &8({page}/{RECIPE_TOTAL_PAGES})"),
+            "&bBound Pearl (x2)".to_owned(),
+            true,
             [
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
-                Some("minecraft:paper"),
+                None,
+                Some("minecraft:copper_ingot"),
+                None,
+                Some("minecraft:copper_ingot"),
                 Some("minecraft:ender_pearl"),
-                Some("minecraft:amethyst_shard"),
-                Some("minecraft:lapis_lazuli"),
+                Some("minecraft:copper_ingot"),
                 None,
-                None,
+                Some("minecraft:copper_ingot"),
                 None,
             ],
             TravelItemKind::BoundScroll,
-            3u8,
+            2u8,
             None,
         ),
     };
@@ -335,32 +335,32 @@ async fn open_bedrock_recipes_form(runtime: &Arc<Runtime>, player: &Player) {
     )
     .button(
         TextComponent::text(
-            "Waystones (12 Variants)\nShaped: Amethyst / Eye+Lodestone+Eye / 3x Base",
+            "Obelisks (20 Variants)\nShaped: Chiseled Top / Bottom+Pearl+Bottom / Obsidian+Lodestone+Obsidian",
         ),
         None,
     )
     .button(
         TextComponent::text(
-            "Warp Plates (8 Variants)\nShaped: Amethyst / Base+Pearl+Base / 3x Base",
+            "Link Plates (17 Variants)\nShaped: Pearl / Redstone+Pressure Plate+Redstone",
         ),
         None,
     )
     .button(
         TextComponent::text(
-            "Warp Stone (Reusable)\nShaped: Amethyst / Amethyst+Eye+Amethyst / Diamond",
+            "Lodestar (Reusable)\nShaped: 4x Gold, 2x Amethyst, Eye of Ender, Compass, Obsidian",
         ),
         None,
     )
     .button(
-        TextComponent::text("Warp Scroll (x3)\nShaped: Gold+Amethyst+Gold / 3x Paper / Pearl"),
+        TextComponent::text("Gilded Eye\nShaped: 4x Gold, 4x Lapis Lazuli, Eye of Ender"),
         None,
     )
     .button(
-        TextComponent::text("Return Scroll (x3)\nShapeless: 3x Paper + Pearl + Compass"),
+        TextComponent::text("Recall Shard (x2)\nShaped: 4x Amethyst Shard + Ender Pearl"),
         None,
     )
     .button(
-        TextComponent::text("Bound Scroll (x3)\nShapeless: 3x Paper + Pearl + Amethyst + Lapis"),
+        TextComponent::text("Bound Pearl (x2)\nShaped: 4x Copper Ingot + Ender Pearl"),
         None,
     )
     .build();
@@ -502,10 +502,7 @@ pub async fn open_java_chest_gui(
     };
 
     let title = if linking_plate.is_some() {
-        format!(
-            "&5&lLink Warp Plate &8({}/{})",
-            slice.page, slice.total_pages
-        )
+        format!("&5&lLink Plate &8({}/{})", slice.page, slice.total_pages)
     } else if let Some(ref src) = source_ws {
         format!("&8&l{} &8({}/{})", src.name, slice.page, slice.total_pages)
     } else {
@@ -569,11 +566,11 @@ pub async fn open_java_chest_gui(
     {
         let icon_btn = build_button(
             &src.icon_item,
-            "&aWaystone Icon",
+            "&aObelisk Icon",
             &[
                 &format!("&7Current: &f{}", src.icon_item),
                 "&ePick up an item from your inventory",
-                "&eand click here to set this Waystone's icon.",
+                "&eand click here to set this Obelisk's icon.",
                 "&7Right-click (empty hand) to reset icon.",
             ],
         )
@@ -611,7 +608,7 @@ pub async fn open_java_chest_gui(
                 &format!("&eProtection: {prot_label}"),
                 &[
                     "&7When protected, only the owner or a manager",
-                    "&7can break this waystone (and explosions cannot).",
+                    "&7can break this obelisk (and explosions cannot).",
                     "&eClick to toggle.",
                 ],
             )
@@ -621,7 +618,7 @@ pub async fn open_java_chest_gui(
 
         let rename_btn = build_button(
             "minecraft:name_tag",
-            "&bRename Waystone",
+            "&bRename Obelisk",
             &[
                 &format!("&7Current: &f{}", src.name),
                 "&eClick to open the Sign Editor.",
@@ -653,7 +650,7 @@ pub async fn open_java_chest_gui(
         } else {
             ("minecraft:ink_sac", "&7Hologram: Hidden")
         };
-        let mut holo_lore = vec!["&7Toggle this Waystone's floating nameplate."];
+        let mut holo_lore = vec!["&7Toggle this Obelisk's floating nameplate."];
         if !global_ws_holo {
             holo_lore.push("&cNote: Globally disabled in config.toml.");
         }
@@ -668,7 +665,7 @@ pub async fn open_java_chest_gui(
         } else {
             ("minecraft:ink_sac", "&7Hologram: Hidden")
         };
-        let mut holo_lore = vec!["&7Toggle this Warp Plate's floating nameplate."];
+        let mut holo_lore = vec!["&7Toggle this Link Plate's floating nameplate."];
         if !global_plate_holo {
             holo_lore.push("&cNote: Globally disabled in config.toml.");
         }
@@ -681,9 +678,9 @@ pub async fn open_java_chest_gui(
         "minecraft:lodestone",
         &format!("&6Page {}/{}", slice.page, slice.total_pages),
         &[
-            &format!("&7Visible Waystones: &f{}", slice.total_items),
-            "&7Left-click a Waystone to warp.",
-            "&7Right-click a Waystone to pin/unpin.",
+            &format!("&7Visible Obelisks: &f{}", slice.total_items),
+            "&7Left-click an Obelisk to warp.",
+            "&7Right-click an Obelisk to pin/unpin.",
         ],
     )
     .await;
@@ -825,7 +822,7 @@ pub async fn handle_gui_click(
                 }
                 Err(_) => Runtime::send_player(
                     player,
-                    "&6[SW]&r &cOnly the owner or a manager can change this Waystone's icon.",
+                    "&6[SW]&r &cOnly the owner or a manager can change this Obelisk's icon.",
                 ),
             }
             return true;
@@ -879,7 +876,7 @@ pub async fn handle_gui_click(
             };
             if let Ok(pinned) = toggle {
                 let verb = if pinned { "Pinned" } else { "Unpinned" };
-                Runtime::send_actionbar(player, &format!("&e{verb} waystone"));
+                Runtime::send_actionbar(player, &format!("&e{verb} obelisk"));
                 open_java_chest_gui(
                     runtime,
                     player,
@@ -1365,7 +1362,7 @@ async fn open_sign_prompt(
         SignPromptAction::Rename => {
             Runtime::send_player(
                 player,
-                "&6[SW]&r &eType the new Waystone name on the sign and click &fDone&e (leave blank to cancel).",
+                "&6[SW]&r &eType the new Obelisk name on the sign and click &fDone&e (leave blank to cancel).",
             );
             Runtime::send_actionbar(player, "&eType the new name and click Done");
         }
@@ -1478,18 +1475,18 @@ async fn open_bedrock_waystone_form(
     };
 
     let title = if linking_plate.is_some() {
-        "Link Warp Plate".to_owned()
+        "Link Plate".to_owned()
     } else if let Some(ref src) = source_ws {
-        format!("Waystone: {}", src.name)
+        format!("Obelisk: {}", src.name)
     } else {
         "StonyWaystones".to_owned()
     };
     let subtitle = if visible.is_empty() {
-        "No other Waystones available yet. Discover or place more Waystones!".to_owned()
+        "No other Obelisks available yet. Discover or place more Obelisks!".to_owned()
     } else if linking_plate.is_some() {
-        "Select a destination Waystone for this Warp Plate:".to_owned()
+        "Select a destination Obelisk for this Link Plate:".to_owned()
     } else {
-        "Select a Waystone to teleport:".to_owned()
+        "Select an Obelisk to teleport:".to_owned()
     };
 
     let mut form =
@@ -1516,7 +1513,7 @@ async fn open_bedrock_waystone_form(
 
     let has_manage_button = source_ws.is_some() && can_manage && linking_plate.is_none();
     if has_manage_button {
-        form = form.button(TextComponent::text("Manage This Waystone"), None);
+        form = form.button(TextComponent::text("Manage This Obelisk"), None);
     }
 
     let has_plate_hologram_button = linking_plate_obj.is_some() && can_manage_plate;
@@ -1568,7 +1565,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
         if !svc.can_edit(ws, player_uuid, is_manager) {
             Runtime::send_player(
                 player,
-                "&6[SW]&r &cOnly the waystone owner or a manager can manage it.",
+                "&6[SW]&r &cOnly the obelisk owner or a manager can manage it.",
             );
             return;
         }
@@ -1601,7 +1598,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
     };
     let form = CustomFormBuilder::new(TextComponent::text(&format!("Manage: {}", ws.name)))
         .input(
-            TextComponent::text("Waystone Name"),
+            TextComponent::text("Obelisk Name"),
             "Enter name",
             ws.name.clone(),
         )
@@ -1778,7 +1775,7 @@ pub async fn handle_bedrock_form_response(
                             refresh_warp_plate_nameplate(runtime, &p).await;
                             Runtime::send_player(
                                 player,
-                                &format!("&6[SW]&r &aLinked Warp Plate &f{}&a.", p.name),
+                                &format!("&6[SW]&r &aLinked Link Plate &f{}&a.", p.name),
                             );
                         }
                         Err(err) => Runtime::send_player(
@@ -1841,7 +1838,7 @@ pub async fn handle_bedrock_form_response(
                             Runtime::send_player(
                                 player,
                                 &format!(
-                                    "&6[SW]&r &eWarp Plate &f{}&e hologram: &f{state}&e.",
+                                    "&6[SW]&r &eLink Plate &f{}&e hologram: &f{state}&e.",
                                     plate.name
                                 ),
                             );
@@ -1890,7 +1887,7 @@ pub async fn handle_bedrock_form_response(
                 if !svc.can_edit(current, player_uuid, is_manager) {
                     Runtime::send_player(
                         player,
-                        "&6[SW]&r &cOnly the waystone owner or a manager can manage it.",
+                        "&6[SW]&r &cOnly the obelisk owner or a manager can manage it.",
                     );
                     return;
                 }
@@ -1991,7 +1988,7 @@ pub async fn handle_bedrock_form_response(
                 refresh_plates_targeting_waystone(runtime, ws.id).await;
                 Runtime::send_player(
                     player,
-                    &format!("&6[SW]&r &aUpdated Waystone &f{}&a.", ws.name),
+                    &format!("&6[SW]&r &aUpdated Obelisk &f{}&a.", ws.name),
                 );
             }
         }
@@ -2138,7 +2135,7 @@ async fn build_waystone_gui_item(
         ws.owner_name
     ));
     if is_linking_plate {
-        lore_lines.push("&dLeft-click to link Warp Plate here".to_owned());
+        lore_lines.push("&dLeft-click to link Link Plate here".to_owned());
     } else {
         if xp_cost > 0 {
             lore_lines.push(format!("&7Cost: &a{xp_cost} XP level(s)"));

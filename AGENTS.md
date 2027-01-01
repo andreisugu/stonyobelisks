@@ -1,8 +1,8 @@
 # StonyWaystones — Maintainer & Agent Guide
 
 `stonywaystones` is a **100% clean-room** Rust WASM (`wasm32-wasip3`) plugin for PumpkinMC providing
-craftable multi-material Waystone obelisks, Warp Stones, Warp/Return/Bound Scrolls, Warp Plates,
-cross-dimension travel with ridden vehicles, Chest GUI + private chat input (Java) + native Forms
+craftable 20-variant full-block Obelisk monuments, Lodestar/Gilded Eye/Recall Shard/Bound Pearl, 17 Link Plates,
+cross-dimension travel with ridden vehicles, Chest GUI + native Sign Editor (Java) + native Forms
 (Bedrock), floating Text Display nameplates, and full StonyPerms / Pumpkin permission integration.
 
 ## Crate Boundaries
@@ -11,7 +11,7 @@ cross-dimension travel with ridden vehicles, Chest GUI + private chat input (Jav
   rules, pagination/sorting, and atomic JSON storage. Must remain 100% host-testable with zero
   `pumpkin-plugin-api` dependency.
 - `crates/stonywaystones-pumpkin` — Thin PumpkinMC WASM (`cdylib`) adapter wiring recipes, item PDC,
-  2-block monuments & Text Display nameplates, event handlers, Chest GUI + Bedrock Forms, and `/waystones` (`/ws`).
+  2-block monuments & Text Display nameplates, event handlers, Chest GUI + Bedrock Forms, and `/waystones` (`/sws`, `/waystone`, `/stonywaystones`).
 
 ## Hard Rules
 

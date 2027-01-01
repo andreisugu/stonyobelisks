@@ -33,17 +33,17 @@ pub struct Config {
 pub struct PolicyConfig {
     /// Allow non-OP players to warp anywhere via `/sws warp <name>`.
     pub allow_command_warp: bool,
-    /// Allow non-OP players to open the Waystones GUI anywhere via `/sws menu`.
+    /// Allow non-OP players to open the Obelisks GUI anywhere via `/sws menu`.
     pub allow_command_menu: bool,
-    /// Allow non-OP owners to set their Waystones to `Public`.
+    /// Allow non-OP owners to set their Obelisks to `Public`.
     pub allow_public_visibility: bool,
-    /// Allow owners to toggle their Waystones between `Discoverable` and `Private`.
+    /// Allow owners to toggle their Obelisks between `Discoverable` and `Private`.
     pub allow_edit_visibility: bool,
-    /// Allow owners to toggle break and explosion protection on their Waystones.
+    /// Allow owners to toggle break and explosion protection on their Obelisks.
     pub allow_edit_protection: bool,
-    /// Allow owners to manage the `Shared With` list on their Waystones.
+    /// Allow owners to manage the `Shared With` list on their Obelisks.
     pub allow_edit_share: bool,
-    /// Case-insensitive usernames granted Waystone Manager access without `/op` or a permissions plugin.
+    /// Case-insensitive usernames granted Obelisk Manager access without `/op` or a permissions plugin.
     pub managers: Vec<String>,
 }
 
@@ -79,23 +79,23 @@ impl PolicyConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// Visibility assigned to newly placed waystones (`discoverable`, `public`, `private`).
+    /// Visibility assigned to newly placed obelisks (`discoverable`, `public`, `private`).
     pub default_visibility: Visibility,
-    /// Whether newly placed waystones start protected from other players and explosions.
+    /// Whether newly placed obelisks start protected from other players and explosions.
     pub default_protected: bool,
-    /// Spawn a floating `TextDisplay` nameplate above each placed waystone.
+    /// Spawn a floating `TextDisplay` nameplate above each placed obelisk.
     pub display_nameplates: bool,
-    /// Spawn a floating `TextDisplay` nameplate above each placed warp plate.
+    /// Spawn a floating `TextDisplay` nameplate above each placed link plate.
     pub display_warp_plate_nameplates: bool,
-    /// Show destination block coordinates in the waystone GUI and list output.
+    /// Show destination block coordinates in the obelisk GUI and list output.
     pub show_coordinates_in_gui: bool,
-    /// Sort global/public waystones ahead of discovered/private ones in the GUI.
+    /// Sort global/public obelisks ahead of discovered/private ones in the GUI.
     pub public_first_in_gui: bool,
-    /// Automatically discover a waystone for its placer.
+    /// Automatically discover a obelisk for its placer.
     pub auto_discover_on_place: bool,
-    /// Preserve Anvil custom names when placing a renamed waystone item.
+    /// Preserve Anvil custom names when placing a renamed obelisk item.
     pub allow_anvil_rename: bool,
-    /// Allow players to pick up a waystone's icon automatically from the block beneath it.
+    /// Allow players to pick up a obelisk's icon automatically from the block beneath it.
     pub pedestal_block_icon: bool,
 }
 
@@ -119,17 +119,17 @@ impl Default for GeneralConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct LimitsConfig {
-    /// Maximum waystones a single player may own (`0` = unlimited).
+    /// Maximum obelisks a single player may own (`0` = unlimited).
     pub max_per_player: usize,
-    /// Maximum waystones across the entire server (`0` = unlimited).
+    /// Maximum obelisks across the entire server (`0` = unlimited).
     pub max_server_total: usize,
-    /// Maximum Warp Plates a single player may own (`0` = unlimited).
+    /// Maximum Link Plates a single player may own (`0` = unlimited).
     pub max_warp_plates_per_player: usize,
-    /// Maximum players in a single waystone's `Shared With` list (`0` = unlimited).
+    /// Maximum players in a single obelisk's `Shared With` list (`0` = unlimited).
     pub max_shared_per_waystone: usize,
-    /// Minimum Euclidean horizontal distance in blocks between two waystones in the same world.
+    /// Minimum Euclidean horizontal distance in blocks between two obelisks in the same world.
     pub min_distance_blocks: u32,
-    /// Dimensions where placing or warping to/from waystones is blocked (e.g. `minecraft:the_end`).
+    /// Dimensions where placing or warping to/from obelisks is blocked (e.g. `minecraft:the_end`).
     pub blacklisted_dimensions: Vec<String>,
 }
 
@@ -158,9 +158,9 @@ pub struct TravelConfig {
     pub xp_cost_levels_cross_dimension: u32,
     /// Hard cap on XP levels charged for a single warp (`0` = uncapped).
     pub xp_cost_levels_max: u32,
-    /// Per-player cooldown in seconds between waystone warps.
+    /// Per-player cooldown in seconds between obelisk warps.
     pub cooldown_seconds: u64,
-    /// Cooldown in seconds after using a reusable Warp Stone item.
+    /// Cooldown in seconds after using a reusable Lodestar item.
     pub warp_stone_cooldown_seconds: u64,
     /// Stand-still warmup delay in seconds before teleporting (`0` = instant).
     pub warmup_seconds: u64,
@@ -176,11 +176,11 @@ pub struct TravelConfig {
     pub monster_check_radius: f64,
     /// Bring the player's currently ridden vehicle (horse, boat, camel, etc.) along on same-dimension warps.
     pub teleport_ridden_vehicle: bool,
-    /// Cooldown in seconds before a player can trigger a Warp Plate again (prevents ping-pong).
+    /// Cooldown in seconds before a player can trigger a Link Plate again (prevents ping-pong).
     pub warp_plate_cooldown_seconds: u64,
-    /// Whether Warp/Return/Bound Scrolls waive XP level warp costs.
+    /// Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
     pub scrolls_waive_xp: bool,
-    /// Whether stepping on a linked Warp Plate charges XP levels (`false` = free hub pads).
+    /// Whether stepping on a linked Link Plate charges XP levels (`false` = free hub pads).
     pub warp_plates_cost_xp: bool,
     /// Play particle bursts on activation, binding, and warping.
     pub enable_particles: bool,
@@ -217,13 +217,13 @@ impl Default for TravelConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct RecipesConfig {
-    /// Register crafting recipes for all 12 Waystone monument variants.
+    /// Register crafting recipes for all 20 Obelisk monument variants.
     pub enable_waystone_recipes: bool,
-    /// Register the reusable Warp Stone recipe.
+    /// Register the reusable Lodestar recipe.
     pub enable_warp_stone: bool,
-    /// Register Warp Scroll, Return Scroll, and Bound Scroll recipes.
+    /// Register Gilded Eye, Recall Shard, and Bound Pearl recipes.
     pub enable_scrolls: bool,
-    /// Register the step-on Warp Plate recipe.
+    /// Register the step-on Link Plate recipe.
     pub enable_warp_plates: bool,
 }
 
@@ -283,58 +283,58 @@ impl Config {
 }
 
 /// Commented default `config.toml` written on first load.
-pub const DEFAULT_CONFIG_TOML: &str = r#"# StonyWaystones configuration (clean-room Waystones for PumpkinMC)
+pub const DEFAULT_CONFIG_TOML: &str = r#"# StonyWaystones configuration (clean-room Obelisks for PumpkinMC)
 # Run `/sws reload` after editing to hot-reload settings.
 
 [general]
-# Default visibility for newly placed waystones: "discoverable", "public", or "private".
+# Default visibility for newly placed obelisks: "discoverable", "public", or "private".
 default_visibility = "discoverable"
-# Protect newly placed waystones from non-owners and explosions by default.
+# Protect newly placed obelisks from non-owners and explosions by default.
 default_protected = true
-# Display floating TextDisplay nameplates above placed waystones.
+# Display floating TextDisplay nameplates above placed obelisks.
 display_nameplates = true
-# Display floating TextDisplay nameplates above placed warp plates.
+# Display floating TextDisplay nameplates above placed link plates.
 display_warp_plate_nameplates = true
 # Show X/Y/Z coordinates in GUI tooltips and `/sws list`.
 show_coordinates_in_gui = true
-# List global/public waystones ahead of discovered/private ones.
+# List global/public obelisks ahead of discovered/private ones.
 public_first_in_gui = true
-# Automatically discover a waystone when you place it.
+# Automatically discover a obelisk when you place it.
 auto_discover_on_place = true
-# Preserve Anvil custom names when placing a renamed waystone item.
+# Preserve Anvil custom names when placing a renamed obelisk item.
 allow_anvil_rename = true
-# Use the block underneath the waystone as its GUI icon automatically.
+# Use the block underneath the obelisk as its GUI icon automatically.
 pedestal_block_icon = true
 
 [policy]
 # Standalone server defaults (also used as initial defaults when StonyPerms is installed).
 # Allow non-OP players to warp anywhere via `/sws warp <name>`.
 allow_command_warp = false
-# Allow non-OP players to open the Waystones GUI anywhere via `/sws menu`.
+# Allow non-OP players to open the Obelisks GUI anywhere via `/sws menu`.
 allow_command_menu = false
-# Allow non-OP owners to set a Waystone to "public" (global visibility).
+# Allow non-OP owners to set an Obelisk to "public" (global visibility).
 allow_public_visibility = false
-# Allow owners to toggle their Waystones between "discoverable" and "private".
+# Allow owners to toggle their Obelisks between "discoverable" and "private".
 allow_edit_visibility = true
-# Allow owners to toggle break and explosion protection on their Waystones.
+# Allow owners to toggle break and explosion protection on their Obelisks.
 allow_edit_protection = true
-# Allow owners to manage the `Shared With` list on their Waystones.
+# Allow owners to manage the `Shared With` list on their Obelisks.
 allow_edit_share = true
-# Case-insensitive usernames granted Waystone Manager access without /op or a permissions plugin.
+# Case-insensitive usernames granted Obelisk Manager access without /op or a permissions plugin.
 managers = []
 
 [limits]
-# Max waystones per player (0 = unlimited).
+# Max obelisks per player (0 = unlimited).
 max_per_player = 10
-# Max waystones server-wide (0 = unlimited).
+# Max obelisks server-wide (0 = unlimited).
 max_server_total = 0
-# Max Warp Plates per player (0 = unlimited).
+# Max Link Plates per player (0 = unlimited).
 max_warp_plates_per_player = 10
-# Max shared players per Waystone (0 = unlimited).
+# Max shared players per Obelisk (0 = unlimited).
 max_shared_per_waystone = 25
-# Minimum horizontal distance in blocks between two waystones in the same world.
+# Minimum horizontal distance in blocks between two obelisks in the same world.
 min_distance_blocks = 32
-# World/dimension keys where waystones cannot be placed or warped to/from.
+# World/dimension keys where obelisks cannot be placed or warped to/from.
 blacklisted_dimensions = []
 
 [travel]
@@ -348,7 +348,7 @@ xp_cost_levels_cross_dimension = 3
 xp_cost_levels_max = 5
 # Per-player cooldown in seconds between warps.
 cooldown_seconds = 5
-# Cooldown in seconds for the reusable Warp Stone item.
+# Cooldown in seconds for the reusable Lodestar item.
 warp_stone_cooldown_seconds = 60
 # Stand-still warmup delay in seconds before teleporting (0 = instant).
 warmup_seconds = 0
@@ -364,11 +364,11 @@ block_when_monsters_nearby = true
 monster_check_radius = 8.0
 # Same-dimension only (PumpkinMC does not support cross-dimension entity teleports yet).
 teleport_ridden_vehicle = true
-# Anti-bounce cooldown in seconds between Warp Plate triggers.
+# Anti-bounce cooldown in seconds between Link Plate triggers.
 warp_plate_cooldown_seconds = 4
-# Whether Warp, Return, and Bound Scrolls waive XP level warp costs.
+# Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
 scrolls_waive_xp = true
-# Whether stepping on a linked Warp Plate charges XP levels (false = free hub pads).
+# Whether stepping on a linked Link Plate charges XP levels (false = free hub pads).
 warp_plates_cost_xp = false
 # Play particle bursts on activation, binding, and warping.
 enable_particles = true

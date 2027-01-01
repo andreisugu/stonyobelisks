@@ -37,14 +37,21 @@ pub fn qualify_item_id(id: &str) -> String {
 }
 
 /// Returns `true` if `output_item_id` is one of the vanilla base items produced by any
-/// StonyWaystones recipe.
+/// StonyWaystones recipe (plus legacy pre-retheme materials still present in old worlds).
 #[must_use]
 pub fn is_candidate_output(output_item_id: &str) -> bool {
     let out = qualify_item_id(output_item_id);
-    matches!(out.as_str(), "minecraft:amethyst_shard" | "minecraft:paper")
-        || WaystoneVariant::ALL
-            .iter()
-            .any(|v| v.item_material() == out)
+    matches!(
+        out.as_str(),
+        "minecraft:amethyst_shard"
+            | "minecraft:ender_eye"
+            | "minecraft:ender_pearl"
+            | "minecraft:compass"
+            | "minecraft:paper"
+            | "minecraft:lodestone"
+    ) || WaystoneVariant::ALL
+        .iter()
+        .any(|v| v.item_material() == out)
         || WarpPlateVariant::ALL
             .iter()
             .any(|v| v.item_material() == out)
@@ -59,8 +66,8 @@ fn has_all(missing: &HashMap<String, u32>, reqs: &[(&str, u32)]) -> bool {
 /// player's inventory (moved into the Crafting Table grid) against all enabled StonyWaystones
 /// crafting recipes.
 ///
-/// Returns `None` for vanilla recipes (such as vanilla Lodestone, vanilla Paper from Sugar Cane,
-/// or vanilla Polished Blackstone Pressure Plate).
+/// Returns `None` for vanilla recipes (such as vanilla Eye of Ender, vanilla Compass, or
+/// vanilla pressure plates).
 #[must_use]
 pub fn match_crafted_recipe(
     output_item_id: &str,
@@ -69,17 +76,62 @@ pub fn match_crafted_recipe(
 ) -> Option<CraftedRecipeSpec> {
     let out = qualify_item_id(output_item_id);
     match out.as_str() {
-        "minecraft:amethyst_shard" if cfg.enable_warp_stone => {
+        "minecraft:compass" if cfg.enable_warp_stone => {
             let reqs = [
-                ("minecraft:amethyst_shard", 3),
+                ("minecraft:gold_ingot", 4),
+                ("minecraft:amethyst_shard", 2),
                 ("minecraft:ender_eye", 1),
-                ("minecraft:diamond", 1),
+                ("minecraft:compass", 1),
+                ("minecraft:obsidian", 1),
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
                     kind: TravelItemKind::WarpStone,
-                    base_item_id: "minecraft:amethyst_shard",
+                    base_item_id: "minecraft:compass",
                     yield_count: 1,
+                    ingredients: reqs.to_vec(),
+                });
+            }
+            None
+        }
+        "minecraft:ender_eye" if cfg.enable_scrolls => {
+            let reqs = [
+                ("minecraft:gold_ingot", 4),
+                ("minecraft:lapis_lazuli", 4),
+                ("minecraft:ender_eye", 1),
+            ];
+            if has_all(missing_from_inventory, &reqs) {
+                return Some(CraftedRecipeSpec {
+                    kind: TravelItemKind::WarpScroll,
+                    base_item_id: "minecraft:ender_eye",
+                    yield_count: 1,
+                    ingredients: reqs.to_vec(),
+                });
+            }
+            None
+        }
+        "minecraft:amethyst_shard" if cfg.enable_scrolls => {
+            let reqs = [
+                ("minecraft:amethyst_shard", 4),
+                ("minecraft:ender_pearl", 1),
+            ];
+            if has_all(missing_from_inventory, &reqs) {
+                return Some(CraftedRecipeSpec {
+                    kind: TravelItemKind::ReturnScroll,
+                    base_item_id: "minecraft:amethyst_shard",
+                    yield_count: 2,
+                    ingredients: reqs.to_vec(),
+                });
+            }
+            None
+        }
+        "minecraft:ender_pearl" if cfg.enable_scrolls => {
+            let reqs = [("minecraft:copper_ingot", 4), ("minecraft:ender_pearl", 1)];
+            if has_all(missing_from_inventory, &reqs) {
+                return Some(CraftedRecipeSpec {
+                    kind: TravelItemKind::BoundScroll,
+                    base_item_id: "minecraft:ender_pearl",
+                    yield_count: 2,
                     ingredients: reqs.to_vec(),
                 });
             }
@@ -94,10 +146,11 @@ pub fn match_crafted_recipe(
                 .into_iter()
                 .find(|v| v.item_material() == out)?;
             let reqs = [
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:ender_eye", 2),
+                (variant.item_material(), 1),
+                (variant.base_block(), 2),
+                ("minecraft:ender_pearl", 1),
+                ("minecraft:obsidian", 2),
                 ("minecraft:lodestone", 1),
-                (variant.craft_ingredient(), 3),
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
@@ -105,53 +158,6 @@ pub fn match_crafted_recipe(
                     base_item_id: variant.item_material(),
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
-                });
-            }
-            None
-        }
-        "minecraft:paper" if cfg.enable_scrolls => {
-            // All three scroll recipes have disjoint signature ingredients:
-            // Warp Scroll (gold_nugget + amethyst_shard), Bound Scroll (lapis_lazuli + amethyst_shard),
-            // Return Scroll (compass).
-            let warp_reqs = [
-                ("minecraft:gold_nugget", 2),
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:paper", 3),
-                ("minecraft:ender_pearl", 1),
-            ];
-            if has_all(missing_from_inventory, &warp_reqs) {
-                return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::WarpScroll,
-                    base_item_id: "minecraft:paper",
-                    yield_count: 3,
-                    ingredients: warp_reqs.to_vec(),
-                });
-            }
-            let bound_reqs = [
-                ("minecraft:paper", 3),
-                ("minecraft:ender_pearl", 1),
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:lapis_lazuli", 1),
-            ];
-            if has_all(missing_from_inventory, &bound_reqs) {
-                return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::BoundScroll,
-                    base_item_id: "minecraft:paper",
-                    yield_count: 3,
-                    ingredients: bound_reqs.to_vec(),
-                });
-            }
-            let return_reqs = [
-                ("minecraft:paper", 3),
-                ("minecraft:ender_pearl", 1),
-                ("minecraft:compass", 1),
-            ];
-            if has_all(missing_from_inventory, &return_reqs) {
-                return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::ReturnScroll,
-                    base_item_id: "minecraft:paper",
-                    yield_count: 3,
-                    ingredients: return_reqs.to_vec(),
                 });
             }
             None
@@ -165,9 +171,9 @@ pub fn match_crafted_recipe(
                 .into_iter()
                 .find(|v| v.item_material() == out)?;
             let reqs = [
-                ("minecraft:amethyst_shard", 1),
+                (variant.item_material(), 1),
                 ("minecraft:ender_pearl", 1),
-                (variant.craft_ingredient(), 5),
+                ("minecraft:redstone", 2),
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
@@ -194,6 +200,7 @@ pub fn is_discovery_trigger_item(item_id: &str) -> bool {
             | "minecraft:amethyst_shard"
             | "minecraft:ender_eye"
             | "minecraft:ender_pearl"
+            | "minecraft:obsidian"
     )
 }
 
@@ -294,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_all_12_waystone_variants() {
+    fn matches_all_20_obelisk_variants() {
         let cfg = RecipesConfig::default();
         for variant in WaystoneVariant::ALL {
             assert!(
@@ -303,91 +310,89 @@ mod tests {
                 variant.item_material()
             );
             let missing = delta(&[
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:ender_eye", 2),
+                (variant.item_material(), 1),
+                (variant.base_block(), 2),
+                ("minecraft:ender_pearl", 1),
+                ("minecraft:obsidian", 2),
                 ("minecraft:lodestone", 1),
-                (variant.craft_ingredient(), 3),
             ]);
             let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
                 .unwrap_or_else(|| panic!("variant recipe should match for {variant:?}"));
             assert_eq!(spec.kind, TravelItemKind::Waystone(variant));
             assert_eq!(spec.base_item_id, variant.item_material());
             assert_eq!(spec.yield_count, 1);
-            // Wrong output item ID must never match another variant.
-            if variant != WaystoneVariant::Andesite {
-                assert!(match_crafted_recipe("lodestone", &missing, &cfg).is_none());
+            if variant != WaystoneVariant::StoneBrick {
+                assert!(
+                    match_crafted_recipe("minecraft:chiseled_stone_bricks", &missing, &cfg)
+                        .is_none()
+                );
             }
         }
     }
 
     #[test]
-    fn matches_warp_stone_scrolls_and_warp_plate() {
+    fn matches_handheld_activators_and_link_plate() {
         let cfg = RecipesConfig::default();
 
-        let ws = match_crafted_recipe(
+        let lodestar = match_crafted_recipe(
+            "minecraft:compass",
+            &delta(&[
+                ("minecraft:gold_ingot", 4),
+                ("minecraft:amethyst_shard", 2),
+                ("minecraft:ender_eye", 1),
+                ("minecraft:compass", 1),
+                ("minecraft:obsidian", 1),
+            ]),
+            &cfg,
+        )
+        .expect("lodestar");
+        assert_eq!(lodestar.kind, TravelItemKind::WarpStone);
+        assert_eq!(lodestar.yield_count, 1);
+
+        let gilded = match_crafted_recipe(
+            "minecraft:ender_eye",
+            &delta(&[
+                ("minecraft:gold_ingot", 4),
+                ("minecraft:lapis_lazuli", 4),
+                ("minecraft:ender_eye", 1),
+            ]),
+            &cfg,
+        )
+        .expect("gilded eye");
+        assert_eq!(gilded.kind, TravelItemKind::WarpScroll);
+        assert_eq!(gilded.yield_count, 1);
+
+        let recall = match_crafted_recipe(
             "minecraft:amethyst_shard",
             &delta(&[
-                ("minecraft:amethyst_shard", 3),
-                ("minecraft:ender_eye", 1),
-                ("minecraft:diamond", 1),
-            ]),
-            &cfg,
-        )
-        .expect("warp stone");
-        assert_eq!(ws.kind, TravelItemKind::WarpStone);
-        assert_eq!(ws.yield_count, 1);
-
-        let wscroll = match_crafted_recipe(
-            "paper",
-            &delta(&[
-                ("minecraft:gold_nugget", 2),
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:paper", 3),
+                ("minecraft:amethyst_shard", 4),
                 ("minecraft:ender_pearl", 1),
             ]),
             &cfg,
         )
-        .expect("warp scroll");
-        assert_eq!(wscroll.kind, TravelItemKind::WarpScroll);
-        assert_eq!(wscroll.yield_count, 3);
+        .expect("recall shard");
+        assert_eq!(recall.kind, TravelItemKind::ReturnScroll);
+        assert_eq!(recall.yield_count, 2);
 
-        let rscroll = match_crafted_recipe(
-            "paper",
-            &delta(&[
-                ("minecraft:paper", 3),
-                ("minecraft:ender_pearl", 1),
-                ("minecraft:compass", 1),
-            ]),
+        let bound = match_crafted_recipe(
+            "minecraft:ender_pearl",
+            &delta(&[("minecraft:copper_ingot", 4), ("minecraft:ender_pearl", 1)]),
             &cfg,
         )
-        .expect("return scroll");
-        assert_eq!(rscroll.kind, TravelItemKind::ReturnScroll);
-        assert_eq!(rscroll.yield_count, 3);
-
-        let bscroll = match_crafted_recipe(
-            "paper",
-            &delta(&[
-                ("minecraft:paper", 3),
-                ("minecraft:ender_pearl", 1),
-                ("minecraft:amethyst_shard", 1),
-                ("minecraft:lapis_lazuli", 1),
-            ]),
-            &cfg,
-        )
-        .expect("bound scroll");
-        assert_eq!(bscroll.kind, TravelItemKind::BoundScroll);
-        assert_eq!(bscroll.yield_count, 3);
+        .expect("bound pearl");
+        assert_eq!(bound.kind, TravelItemKind::BoundScroll);
+        assert_eq!(bound.yield_count, 2);
 
         let plate = match_crafted_recipe(
-            "polished_blackstone_pressure_plate",
+            "minecraft:polished_blackstone_pressure_plate",
             &delta(&[
-                ("minecraft:amethyst_shard", 1),
+                ("minecraft:polished_blackstone_pressure_plate", 1),
                 ("minecraft:ender_pearl", 1),
-                ("minecraft:polished_blackstone", 5),
+                ("minecraft:redstone", 2),
             ]),
             &cfg,
         )
-        .expect("warp plate");
+        .expect("link plate");
         assert_eq!(
             plate.kind,
             TravelItemKind::WarpPlate(WarpPlateVariant::Blackstone)
@@ -396,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_all_8_warp_plate_variants() {
+    fn matches_all_17_link_plate_variants() {
         let cfg = RecipesConfig::default();
         for variant in WarpPlateVariant::ALL {
             assert!(
@@ -405,31 +410,33 @@ mod tests {
                 variant.item_material()
             );
             let missing = delta(&[
-                ("minecraft:amethyst_shard", 1),
+                (variant.item_material(), 1),
                 ("minecraft:ender_pearl", 1),
-                (variant.craft_ingredient(), 5),
+                ("minecraft:redstone", 2),
             ]);
             let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
-                .unwrap_or_else(|| panic!("warp plate recipe should match for {variant:?}"));
+                .unwrap_or_else(|| panic!("link plate recipe should match for {variant:?}"));
             assert_eq!(spec.kind, TravelItemKind::WarpPlate(variant));
             assert_eq!(spec.base_item_id, variant.item_material());
             assert_eq!(spec.yield_count, 1);
 
-            // Vanilla 2-block pressure plate craft must NEVER match.
+            // A plain pressure plate alone (or vanilla 2-material plate craft) must NEVER match.
             assert!(
                 match_crafted_recipe(
                     variant.item_material(),
-                    &delta(&[(variant.craft_ingredient(), 2)]),
+                    &delta(&[(variant.item_material(), 1)]),
                     &cfg
                 )
                 .is_none()
             );
-
-            // Wrong output item ID must never match another variant.
             if variant != WarpPlateVariant::Blackstone {
                 assert!(
-                    match_crafted_recipe("polished_blackstone_pressure_plate", &missing, &cfg)
-                        .is_none()
+                    match_crafted_recipe(
+                        "minecraft:polished_blackstone_pressure_plate",
+                        &missing,
+                        &cfg
+                    )
+                    .is_none()
                 );
             }
         }
@@ -441,60 +448,120 @@ mod tests {
         // Vanilla lodestone
         assert!(
             match_crafted_recipe(
-                "lodestone",
+                "minecraft:lodestone",
                 &delta(&[
                     ("minecraft:chiseled_stone_bricks", 8),
-                    ("minecraft:iron_ingot", 1),
+                    ("minecraft:netherite_ingot", 1),
                 ]),
                 &cfg
             )
             .is_none()
         );
-        // Vanilla chiseled_stone_bricks (2x stone_brick_slab)
-        assert!(
-            match_crafted_recipe(
-                "chiseled_stone_bricks",
-                &delta(&[("minecraft:stone_brick_slab", 2)]),
-                &cfg
-            )
-            .is_none()
-        );
-        // Vanilla mossy_stone_bricks (stone_bricks + vine / moss_block)
-        assert!(
-            match_crafted_recipe(
-                "mossy_stone_bricks",
-                &delta(&[("minecraft:stone_bricks", 1), ("minecraft:vine", 1)]),
-                &cfg
-            )
-            .is_none()
-        );
-        // Vanilla dark_prismarine (8x prismarine_shard + ink_sac)
-        assert!(
-            match_crafted_recipe(
-                "dark_prismarine",
-                &delta(&[("minecraft:prismarine_shard", 8), ("minecraft:ink_sac", 1)]),
-                &cfg
-            )
-            .is_none()
-        );
-        // Vanilla waxed_chiseled_copper (2x waxed_cut_copper_slab)
-        assert!(
-            match_crafted_recipe(
-                "waxed_chiseled_copper",
-                &delta(&[("minecraft:waxed_cut_copper_slab", 2)]),
-                &cfg
-            )
-            .is_none()
-        );
-        // Vanilla paper
+        // Vanilla chiseled blocks
+        for (out, missing) in [
+            (
+                "minecraft:chiseled_stone_bricks",
+                vec![("minecraft:stone_brick_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_deepslate",
+                vec![("minecraft:deepslate_brick_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_tuff_bricks",
+                vec![("minecraft:tuff_brick_slab", 2)],
+            ),
+            (
+                "minecraft:waxed_chiseled_copper",
+                vec![("minecraft:waxed_cut_copper_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_sandstone",
+                vec![("minecraft:cut_sandstone_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_red_sandstone",
+                vec![("minecraft:cut_red_sandstone_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_resin_bricks",
+                vec![("minecraft:resin_brick_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_quartz_block",
+                vec![("minecraft:quartz_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_polished_blackstone",
+                vec![("minecraft:polished_blackstone_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_nether_bricks",
+                vec![("minecraft:nether_brick_slab", 2)],
+            ),
+            (
+                "minecraft:mossy_stone_bricks",
+                vec![("minecraft:stone_bricks", 1), ("minecraft:vine", 1)],
+            ),
+            (
+                "minecraft:dark_prismarine",
+                vec![("minecraft:prismarine_shard", 8), ("minecraft:ink_sac", 1)],
+            ),
+            (
+                "minecraft:chiseled_packed_ice",
+                vec![("minecraft:packed_ice_slab", 2)],
+            ),
+            ("minecraft:mud_bricks", vec![("minecraft:packed_mud", 4)]),
+            (
+                "minecraft:chiseled_cinnabar",
+                vec![("minecraft:cinnabar_brick_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_sulfur",
+                vec![("minecraft:sulfur_brick_slab", 2)],
+            ),
+            (
+                "minecraft:chiseled_soulshale",
+                vec![("minecraft:polished_soulshale_slab", 2)],
+            ),
+            (
+                "minecraft:purpur_pillar",
+                vec![("minecraft:purpur_slab", 2)],
+            ),
+            ("minecraft:calcite_pillar", vec![("minecraft:calcite", 2)]),
+        ] {
+            assert!(
+                match_crafted_recipe(out, &delta(&missing), &cfg).is_none(),
+                "vanilla recipe falsely matched: {out}"
+            );
+        }
+        // Vanilla paper + pressure plates + compass + eye of ender
         assert!(
             match_crafted_recipe("paper", &delta(&[("minecraft:sugar_cane", 3)]), &cfg).is_none()
         );
-        // Vanilla polished blackstone pressure plate
+        for variant in WarpPlateVariant::ALL {
+            assert!(
+                match_crafted_recipe(
+                    variant.item_material(),
+                    &delta(&[(variant.item_material(), 1)]),
+                    &cfg
+                )
+                .is_none(),
+                "vanilla plate matched: {variant:?}"
+            );
+        }
         assert!(
             match_crafted_recipe(
-                "polished_blackstone_pressure_plate",
-                &delta(&[("minecraft:polished_blackstone", 2)]),
+                "minecraft:compass",
+                &delta(&[("minecraft:iron_ingot", 4), ("minecraft:redstone", 1)]),
+                &cfg
+            )
+            .is_none()
+        );
+        assert!(
+            match_crafted_recipe(
+                "minecraft:ender_eye",
+                &delta(&[("minecraft:ender_pearl", 1), ("minecraft:blaze_powder", 1)]),
                 &cfg
             )
             .is_none()
@@ -510,81 +577,74 @@ mod tests {
             enable_warp_plates: false,
         };
 
-        assert!(
-            match_crafted_recipe(
-                "lodestone",
-                &delta(&[
-                    ("minecraft:amethyst_shard", 1),
-                    ("minecraft:ender_eye", 2),
+        for (out, missing) in [
+            (
+                "minecraft:chiseled_stone_bricks",
+                delta(&[
+                    ("minecraft:chiseled_stone_bricks", 1),
+                    ("minecraft:stone_bricks", 2),
+                    ("minecraft:ender_pearl", 1),
+                    ("minecraft:obsidian", 2),
                     ("minecraft:lodestone", 1),
-                    ("minecraft:andesite", 3),
                 ]),
-                &cfg
-            )
-            .is_none()
-        );
-        assert!(
-            match_crafted_recipe(
-                "chiseled_stone_bricks",
-                &delta(&[
-                    ("minecraft:amethyst_shard", 1),
-                    ("minecraft:ender_eye", 2),
-                    ("minecraft:lodestone", 1),
-                    ("minecraft:stone_bricks", 3),
-                ]),
-                &cfg
-            )
-            .is_none()
-        );
-        assert!(
-            match_crafted_recipe(
-                "amethyst_shard",
-                &delta(&[
-                    ("minecraft:amethyst_shard", 3),
+            ),
+            (
+                "minecraft:compass",
+                delta(&[
+                    ("minecraft:gold_ingot", 4),
+                    ("minecraft:amethyst_shard", 2),
                     ("minecraft:ender_eye", 1),
-                    ("minecraft:diamond", 1),
-                ]),
-                &cfg
-            )
-            .is_none()
-        );
-        assert!(
-            match_crafted_recipe(
-                "paper",
-                &delta(&[
-                    ("minecraft:paper", 3),
-                    ("minecraft:ender_pearl", 1),
                     ("minecraft:compass", 1),
+                    ("minecraft:obsidian", 1),
                 ]),
-                &cfg
-            )
-            .is_none()
-        );
-        assert!(
-            match_crafted_recipe(
-                "polished_blackstone_pressure_plate",
-                &delta(&[
-                    ("minecraft:amethyst_shard", 1),
+            ),
+            (
+                "minecraft:ender_eye",
+                delta(&[
+                    ("minecraft:gold_ingot", 4),
+                    ("minecraft:lapis_lazuli", 4),
+                    ("minecraft:ender_eye", 1),
+                ]),
+            ),
+            (
+                "minecraft:amethyst_shard",
+                delta(&[
+                    ("minecraft:amethyst_shard", 4),
                     ("minecraft:ender_pearl", 1),
-                    ("minecraft:polished_blackstone", 5),
                 ]),
-                &cfg
-            )
-            .is_none()
-        );
+            ),
+            (
+                "minecraft:ender_pearl",
+                delta(&[("minecraft:copper_ingot", 4), ("minecraft:ender_pearl", 1)]),
+            ),
+            (
+                "minecraft:polished_blackstone_pressure_plate",
+                delta(&[
+                    ("minecraft:polished_blackstone_pressure_plate", 1),
+                    ("minecraft:ender_pearl", 1),
+                    ("minecraft:redstone", 2),
+                ]),
+            ),
+        ] {
+            assert!(
+                match_crafted_recipe(out, &missing, &cfg).is_none(),
+                "disabled recipe matched: {out}"
+            );
+        }
     }
 
     #[test]
     fn matches_with_extra_stacked_ingredients_in_grid() {
         let cfg = RecipesConfig::default();
         let missing = delta(&[
-            ("minecraft:amethyst_shard", 16),
-            ("minecraft:ender_eye", 8),
+            ("minecraft:ender_pearl", 8),
+            ("minecraft:obsidian", 16),
             ("minecraft:lodestone", 4),
-            ("minecraft:sandstone", 12),
+            ("minecraft:cut_sandstone", 12),
+            ("minecraft:chiseled_sandstone", 3),
         ]);
-        let spec =
-            match_crafted_recipe("chiseled_sandstone", &missing, &cfg).expect("stacked craft");
+        let spec = match_crafted_recipe("minecraft:chiseled_sandstone", &missing, &cfg)
+            .expect("stacked craft");
         assert_eq!(
             spec.kind,
             TravelItemKind::Waystone(WaystoneVariant::Sandstone)
@@ -612,21 +672,20 @@ mod tests {
     #[test]
     fn ratchet_baseline_raises_non_candidate_ingredients_only() {
         let mut baseline = delta(&[
-            ("minecraft:copper_block", 3),
-            ("minecraft:ender_eye", 2),
+            ("minecraft:obsidian", 2),
             ("minecraft:amethyst_shard", 1),
-            ("minecraft:lodestone", 1),
+            ("minecraft:waxed_cut_copper", 3),
         ]);
         let current = delta(&[
-            ("minecraft:copper_block", 9),
-            ("minecraft:ender_eye", 6),
-            // Candidate outputs must not ratchet upward (could be a freshly crafted plain item).
+            ("minecraft:obsidian", 6),
             ("minecraft:amethyst_shard", 4),
+            ("minecraft:waxed_cut_copper", 9),
             ("minecraft:waxed_chiseled_copper", 1),
         ]);
         ratchet_baseline(&mut baseline, &current);
-        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(9));
-        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(6));
+        assert_eq!(baseline.get("minecraft:obsidian").copied(), Some(6));
+        assert_eq!(baseline.get("minecraft:waxed_cut_copper").copied(), Some(9));
+        // Candidate outputs must not ratchet upward (could be a freshly crafted plain item).
         assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(1));
         assert_eq!(
             baseline.get("minecraft:waxed_chiseled_copper").copied(),
@@ -638,112 +697,131 @@ mod tests {
     fn consecutive_multi_variant_crafts_track_baseline_accurately() {
         let cfg = RecipesConfig::default();
         let mut baseline = delta(&[
-            ("minecraft:amethyst_shard", 2),
-            ("minecraft:ender_eye", 4),
+            ("minecraft:waxed_chiseled_copper", 1),
+            ("minecraft:waxed_cut_copper", 2),
+            ("minecraft:chiseled_tuff_bricks", 1),
+            ("minecraft:tuff_bricks", 2),
+            ("minecraft:ender_pearl", 2),
+            ("minecraft:obsidian", 4),
             ("minecraft:lodestone", 2),
-            ("minecraft:copper_block", 3),
-            ("minecraft:tuff", 3),
         ]);
 
-        // Craft #1: Copper Waystone (items moved into grid).
+        // Craft #1: Copper Obelisk (items moved into grid).
         let after_grid_1 = delta(&[
-            ("minecraft:amethyst_shard", 1),
-            ("minecraft:ender_eye", 2),
+            ("minecraft:chiseled_tuff_bricks", 1),
+            ("minecraft:tuff_bricks", 2),
+            ("minecraft:ender_pearl", 1),
+            ("minecraft:obsidian", 2),
             ("minecraft:lodestone", 1),
-            ("minecraft:tuff", 3),
         ]);
         let missing_1 = compute_missing_items(&baseline, &after_grid_1);
         let spec_1 = match_crafted_recipe("minecraft:waxed_chiseled_copper", &missing_1, &cfg)
-            .expect("copper waystone");
+            .expect("copper obelisk");
         assert_eq!(
             spec_1.kind,
             TravelItemKind::Waystone(WaystoneVariant::Copper)
         );
         deduct_ingredients(&mut baseline, &spec_1, 1);
 
-        // Craft #2: Tuff Waystone right afterward in the same open Crafting Table.
+        // Craft #2: Tuff Obelisk right afterward in the same open Crafting Table.
         let after_grid_2 = delta(&[]);
         let missing_2 = compute_missing_items(&baseline, &after_grid_2);
         let spec_2 = match_crafted_recipe("minecraft:chiseled_tuff_bricks", &missing_2, &cfg)
-            .expect("tuff waystone");
+            .expect("tuff obelisk");
         assert_eq!(spec_2.kind, TravelItemKind::Waystone(WaystoneVariant::Tuff));
         deduct_ingredients(&mut baseline, &spec_2, 1);
 
-        assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(0));
-        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:ender_pearl").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:obsidian").copied(), Some(0));
         assert_eq!(baseline.get("minecraft:lodestone").copied(), Some(0));
-        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(0));
-        assert_eq!(baseline.get("minecraft:tuff").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:waxed_cut_copper").copied(), Some(0));
+        assert_eq!(baseline.get("minecraft:tuff_bricks").copied(), Some(0));
     }
 
     #[test]
     fn shift_click_multi_craft_deducts_exact_ingredient_multiples() {
         let cfg = RecipesConfig::default();
         let mut baseline = delta(&[
-            ("minecraft:amethyst_shard", 3),
-            ("minecraft:ender_eye", 6),
-            ("minecraft:lodestone", 3),
-            ("minecraft:copper_block", 9),
-        ]);
-        // Player shift-crafts 2 Copper Waystones at once (2 plain output gained, 2x ingredients gone).
-        let current = delta(&[
-            ("minecraft:amethyst_shard", 1),
-            ("minecraft:ender_eye", 2),
-            ("minecraft:lodestone", 1),
-            ("minecraft:copper_block", 3),
             ("minecraft:waxed_chiseled_copper", 2),
+            ("minecraft:waxed_cut_copper", 4),
+            ("minecraft:ender_pearl", 2),
+            ("minecraft:obsidian", 4),
+            ("minecraft:lodestone", 2),
         ]);
+        // Player shift-crafts 2 Copper Obelisks at once: effective current is empty after
+        // subtracting the newly gained plain outputs.
+        let current = delta(&[]);
         let gained = delta(&[("minecraft:waxed_chiseled_copper", 2)]);
         let (spec, crafts) =
             reconcile_crafted_output(&baseline, &current, &gained, &cfg).expect("2x copper");
         assert_eq!(spec.kind, TravelItemKind::Waystone(WaystoneVariant::Copper));
         assert_eq!(crafts, 2);
         deduct_ingredients(&mut baseline, &spec, crafts);
-        assert_eq!(baseline.get("minecraft:copper_block").copied(), Some(3));
-        assert_eq!(baseline.get("minecraft:ender_eye").copied(), Some(2));
-        assert_eq!(baseline.get("minecraft:lodestone").copied(), Some(1));
-        assert_eq!(baseline.get("minecraft:amethyst_shard").copied(), Some(1));
+        for key in [
+            "minecraft:waxed_chiseled_copper",
+            "minecraft:waxed_cut_copper",
+            "minecraft:ender_pearl",
+            "minecraft:obsidian",
+            "minecraft:lodestone",
+        ] {
+            assert_eq!(baseline.get(key).copied(), Some(0), "leftover {key}");
+        }
     }
 
     #[test]
     fn reconcile_crafted_output_matches_bedrock_and_rejects_vanilla() {
         let cfg = RecipesConfig::default();
-        // Bedrock Warp Scroll (x3)
-        let baseline = delta(&[
-            ("minecraft:gold_nugget", 4),
-            ("minecraft:amethyst_shard", 2),
-            ("minecraft:paper", 6),
-            ("minecraft:ender_pearl", 2),
+
+        // Bedrock Gilded Eye (self-ingredient ender_eye): current passed here is already
+        // post-gained-subtraction, so the consumed ender_eye is visible in the missing delta.
+        let gilded_baseline = delta(&[
+            ("minecraft:gold_ingot", 8),
+            ("minecraft:lapis_lazuli", 8),
+            ("minecraft:ender_eye", 1),
         ]);
-        let current = delta(&[
-            ("minecraft:gold_nugget", 2),
-            ("minecraft:amethyst_shard", 1),
-            ("minecraft:paper", 6), // 3 consumed, 3 plain output gained
-            ("minecraft:ender_pearl", 1),
-        ]);
-        // Even with self-ingredient `paper`, when baseline has 6 and 3 were consumed + 3 gained,
-        // wait: if all 6 were moved or only 3 remain, missing `paper` is 3:
-        let current_with_gained_in_diff = delta(&[
-            ("minecraft:gold_nugget", 2),
-            ("minecraft:amethyst_shard", 1),
-            ("minecraft:paper", 3),
-            ("minecraft:ender_pearl", 1),
-        ]);
-        let gained = delta(&[("minecraft:paper", 3)]);
+        let gilded_current = delta(&[("minecraft:gold_ingot", 4), ("minecraft:lapis_lazuli", 4)]);
+        let gilded_gained = delta(&[("minecraft:ender_eye", 1)]);
         let (spec, crafts) =
-            reconcile_crafted_output(&baseline, &current_with_gained_in_diff, &gained, &cfg)
-                .expect("bedrock warp scroll");
+            reconcile_crafted_output(&gilded_baseline, &gilded_current, &gilded_gained, &cfg)
+                .expect("bedrock gilded eye");
         assert_eq!(spec.kind, TravelItemKind::WarpScroll);
         assert_eq!(crafts, 1);
-        // Zero gained plain output returns None.
-        assert!(reconcile_crafted_output(&baseline, &current, &delta(&[]), &cfg).is_none());
 
-        // Vanilla stone brick pressure plate (2x stone -> 1x stone_pressure_plate) must NOT match.
+        // Bedrock Recall Shard (yield 2).
+        let recall_baseline = delta(&[
+            ("minecraft:amethyst_shard", 4),
+            ("minecraft:ender_pearl", 1),
+        ]);
+        let recall_gained = delta(&[("minecraft:amethyst_shard", 2)]);
+        let (spec, crafts) =
+            reconcile_crafted_output(&recall_baseline, &delta(&[]), &recall_gained, &cfg)
+                .expect("bedrock recall shard");
+        assert_eq!(spec.kind, TravelItemKind::ReturnScroll);
+        assert_eq!(crafts, 1);
+
+        // Bound Pearl (yield 2).
+        let bound_baseline = delta(&[("minecraft:copper_ingot", 4), ("minecraft:ender_pearl", 1)]);
+        let bound_gained = delta(&[("minecraft:ender_pearl", 2)]);
+        let (spec, crafts) =
+            reconcile_crafted_output(&bound_baseline, &delta(&[]), &bound_gained, &cfg)
+                .expect("bedrock bound pearl");
+        assert_eq!(spec.kind, TravelItemKind::BoundScroll);
+        assert_eq!(crafts, 1);
+
+        // Vanilla stone pressure plate (2x stone -> 1x stone_pressure_plate) must NOT match.
         let vanilla_base = delta(&[("minecraft:stone", 2)]);
-        let vanilla_cur = delta(&[("minecraft:stone_pressure_plate", 1)]);
         let vanilla_gained = delta(&[("minecraft:stone_pressure_plate", 1)]);
         assert!(
-            reconcile_crafted_output(&vanilla_base, &vanilla_cur, &vanilla_gained, &cfg).is_none()
+            reconcile_crafted_output(&vanilla_base, &delta(&[]), &vanilla_gained, &cfg).is_none()
+        );
+
+        // Vanilla Eye of Ender (ender_pearl + blaze_powder) must NOT match Gilded Eye.
+        let vanilla_eye_base =
+            delta(&[("minecraft:ender_pearl", 1), ("minecraft:blaze_powder", 1)]);
+        let vanilla_eye_gained = delta(&[("minecraft:ender_eye", 1)]);
+        assert!(
+            reconcile_crafted_output(&vanilla_eye_base, &delta(&[]), &vanilla_eye_gained, &cfg)
+                .is_none()
         );
     }
 
@@ -753,6 +831,7 @@ mod tests {
         assert!(is_discovery_trigger_item("minecraft:amethyst_shard"));
         assert!(is_discovery_trigger_item("ender_eye"));
         assert!(is_discovery_trigger_item("minecraft:ender_pearl"));
+        assert!(is_discovery_trigger_item("minecraft:obsidian"));
         assert!(!is_discovery_trigger_item("minecraft:dirt"));
         assert!(!is_discovery_trigger_item("minecraft:stone"));
     }

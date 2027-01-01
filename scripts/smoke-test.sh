@@ -156,7 +156,7 @@ wait_for_log "registered StonyWaystones crafting recipes" 15
 # Exercise commands via server console
 printf 'sws info\n' >&3
 wait_for_log "StonyWaystones Info" 10
-wait_for_log "Waystones: 0 \| Warp Plates: 0" 10
+wait_for_log "Obelisks: 0 \| Link Plates: 0" 10
 
 printf 'sws help 1\n' >&3
 wait_for_log "StonyWaystones Help \(Page 1/2\)" 10
@@ -165,19 +165,19 @@ printf 'sws help 2\n' >&3
 wait_for_log "StonyWaystones Help \(Page 2/2\)" 10
 
 printf 'sws list\n' >&3
-wait_for_log "Waystones \(0 total, page 1/1\)" 10
+wait_for_log "Obelisks \(0 total, page 1/1\)" 10
 
 printf 'sws reload\n' >&3
-wait_for_log "Reloaded config\.toml and synced 0 Waystone nameplate" 10
+wait_for_log "Reloaded config\.toml and synced 0 Obelisk nameplate" 10
 
 printf 'sws rebuild\n' >&3
-wait_for_log "Rebuilt 0 Waystone monument" 10
+wait_for_log "Rebuilt 0 Obelisk monument" 10
 
 printf 'sws recipes\n' >&3
 wait_for_log "Only players can open the interactive recipe viewer\." 10
 
 printf 'sws remove NonExistentStone\n' >&3
-wait_for_log "Waystone not found\." 10
+wait_for_log "Obelisk not found\." 10
 
 printf 'sws unknowncmd\n' >&3
 wait_for_log "Incorrect argument for command" 10
@@ -210,4 +210,4 @@ exec 3>&-
 wait "$SRV_PID" 2>/dev/null || true
 SRV_PID=""
 
-echo "[waystones-smoke] PASS on Pumpkin $PUMPKIN_VERSION (24 recipes + config + commands + clean shutdown)"
+echo "[waystones-smoke] PASS on Pumpkin $PUMPKIN_VERSION (41 recipes + config + commands + clean shutdown)"

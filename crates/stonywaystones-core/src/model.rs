@@ -23,47 +23,72 @@ pub const MAX_NAME_LEN: usize = 36;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaystoneVariant {
-    /// Carved stone brick obelisk.
+    /// Stone brick obelisk.
+    #[serde(alias = "andesite")]
     StoneBrick,
-    /// Polished andesite obelisk.
-    Andesite,
+    /// Overgrown mossy ruins obelisk.
+    Mossy,
+    /// Deep slate obelisk.
+    Deepslate,
+    /// Trial chambers tuff obelisk.
+    Tuff,
+    /// Waxed copper obelisk.
+    Copper,
+    /// Waxed oxidized copper obelisk.
+    OxidizedCopper,
     /// Desert sandstone obelisk.
     Sandstone,
     /// Badlands red sandstone obelisk.
     RedSandstone,
-    /// Overgrown mossy stone brick obelisk.
-    Mossy,
-    /// Deep slate obelisk.
-    Deepslate,
-    /// Crimson nether brick obelisk.
-    NetherBrick,
-    /// Polished blackstone obelisk.
-    Blackstone,
-    /// Ocean prismarine obelisk.
+    /// Pale Garden resin obelisk.
+    Resin,
+    /// Ocean monument prismarine obelisk.
     Prismarine,
-    /// Pillar quartz obelisk.
+    /// Mangrove/adobe mud brick obelisk.
+    MudBrick,
+    /// Ice Caves frost obelisk.
+    Frost,
+    /// Ice Caves / geode calcite obelisk.
+    Calcite,
+    /// Sulfur Caves cinnabar obelisk.
+    Cinnabar,
+    /// Sulfur Caves sulfur obelisk.
+    Sulfur,
+    /// Nether quartz obelisk.
     Quartz,
-    /// Waxed copper obelisk (never oxidizes).
-    Copper,
-    /// Carved tuff obelisk.
-    Tuff,
+    /// Bastion blackstone obelisk.
+    Blackstone,
+    /// Nether fortress obelisk.
+    NetherBrick,
+    /// Soul Sand Valley soulshale obelisk.
+    Soulshale,
+    /// End city obelisk.
+    End,
 }
 
 impl WaystoneVariant {
     /// All supported variants in deterministic display order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 20] = [
         Self::StoneBrick,
-        Self::Andesite,
-        Self::Sandstone,
-        Self::RedSandstone,
         Self::Mossy,
         Self::Deepslate,
-        Self::NetherBrick,
-        Self::Blackstone,
-        Self::Prismarine,
-        Self::Quartz,
-        Self::Copper,
         Self::Tuff,
+        Self::Copper,
+        Self::OxidizedCopper,
+        Self::Sandstone,
+        Self::RedSandstone,
+        Self::Resin,
+        Self::Prismarine,
+        Self::MudBrick,
+        Self::Frost,
+        Self::Calcite,
+        Self::Cinnabar,
+        Self::Sulfur,
+        Self::Quartz,
+        Self::Blackstone,
+        Self::NetherBrick,
+        Self::Soulshale,
+        Self::End,
     ];
 
     /// Stable machine key used in recipes, PDC tags, and commands.
@@ -71,17 +96,25 @@ impl WaystoneVariant {
     pub const fn key(self) -> &'static str {
         match self {
             Self::StoneBrick => "stone_brick",
-            Self::Andesite => "andesite",
-            Self::Sandstone => "sandstone",
-            Self::RedSandstone => "red_sandstone",
             Self::Mossy => "mossy",
             Self::Deepslate => "deepslate",
-            Self::NetherBrick => "nether_brick",
-            Self::Blackstone => "blackstone",
-            Self::Prismarine => "prismarine",
-            Self::Quartz => "quartz",
-            Self::Copper => "copper",
             Self::Tuff => "tuff",
+            Self::Copper => "copper",
+            Self::OxidizedCopper => "oxidized_copper",
+            Self::Sandstone => "sandstone",
+            Self::RedSandstone => "red_sandstone",
+            Self::Resin => "resin",
+            Self::Prismarine => "prismarine",
+            Self::MudBrick => "mud_brick",
+            Self::Frost => "frost",
+            Self::Calcite => "calcite",
+            Self::Cinnabar => "cinnabar",
+            Self::Sulfur => "sulfur",
+            Self::Quartz => "quartz",
+            Self::Blackstone => "blackstone",
+            Self::NetherBrick => "nether_brick",
+            Self::Soulshale => "soulshale",
+            Self::End => "end",
         }
     }
 
@@ -89,79 +122,84 @@ impl WaystoneVariant {
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::StoneBrick => "Stone Brick Waystone",
-            Self::Andesite => "Andesite Waystone",
-            Self::Sandstone => "Sandstone Waystone",
-            Self::RedSandstone => "Red Sandstone Waystone",
-            Self::Mossy => "Mossy Waystone",
-            Self::Deepslate => "Deepslate Waystone",
-            Self::NetherBrick => "Nether Brick Waystone",
-            Self::Blackstone => "Blackstone Waystone",
-            Self::Prismarine => "Prismarine Waystone",
-            Self::Quartz => "Quartz Waystone",
-            Self::Copper => "Copper Waystone",
-            Self::Tuff => "Tuff Waystone",
+            Self::StoneBrick => "Stone Brick Obelisk",
+            Self::Mossy => "Mossy Ruins Obelisk",
+            Self::Deepslate => "Deepslate Obelisk",
+            Self::Tuff => "Tuff Obelisk",
+            Self::Copper => "Copper Obelisk",
+            Self::OxidizedCopper => "Oxidized Copper Obelisk",
+            Self::Sandstone => "Sandstone Obelisk",
+            Self::RedSandstone => "Red Sandstone Obelisk",
+            Self::Resin => "Resin Obelisk",
+            Self::Prismarine => "Ocean Obelisk",
+            Self::MudBrick => "Mud Brick Obelisk",
+            Self::Frost => "Frost Obelisk",
+            Self::Calcite => "Calcite Obelisk",
+            Self::Cinnabar => "Cinnabar Obelisk",
+            Self::Sulfur => "Sulfur Obelisk",
+            Self::Quartz => "Quartz Obelisk",
+            Self::Blackstone => "Blackstone Obelisk",
+            Self::NetherBrick => "Nether Brick Obelisk",
+            Self::Soulshale => "Soulshale Obelisk",
+            Self::End => "End Obelisk",
         }
     }
 
-    /// Crafting base ingredient registry key (3x across the bottom row).
-    #[must_use]
-    pub const fn craft_ingredient(self) -> &'static str {
-        match self {
-            Self::StoneBrick => "minecraft:stone_bricks",
-            Self::Andesite => "minecraft:andesite",
-            Self::Sandstone => "minecraft:sandstone",
-            Self::RedSandstone => "minecraft:red_sandstone",
-            Self::Mossy => "minecraft:mossy_stone_bricks",
-            Self::Deepslate => "minecraft:cobbled_deepslate",
-            Self::NetherBrick => "minecraft:nether_bricks",
-            Self::Blackstone => "minecraft:polished_blackstone_bricks",
-            Self::Prismarine => "minecraft:prismarine_bricks",
-            Self::Quartz => "minecraft:quartz_block",
-            Self::Copper => "minecraft:copper_block",
-            Self::Tuff => "minecraft:tuff",
-        }
-    }
-
-    /// Vanilla block placed for the lower half of the 2-block carved monolith.
+    /// Vanilla block placed for the lower half of the 2-block full-block obelisk.
     #[must_use]
     pub const fn base_block(self) -> &'static str {
         match self {
             Self::StoneBrick => "minecraft:stone_bricks",
-            Self::Andesite => "minecraft:polished_andesite",
-            Self::Sandstone => "minecraft:cut_sandstone",
-            Self::RedSandstone => "minecraft:cut_red_sandstone",
             Self::Mossy => "minecraft:mossy_cobblestone",
             Self::Deepslate => "minecraft:deepslate_bricks",
-            Self::NetherBrick => "minecraft:nether_bricks",
-            Self::Blackstone => "minecraft:polished_blackstone_bricks",
-            Self::Prismarine => "minecraft:prismarine_bricks",
-            Self::Quartz => "minecraft:quartz_pillar",
-            Self::Copper => "minecraft:waxed_cut_copper",
             Self::Tuff => "minecraft:tuff_bricks",
+            Self::Copper => "minecraft:waxed_cut_copper",
+            Self::OxidizedCopper => "minecraft:waxed_oxidized_cut_copper",
+            Self::Sandstone => "minecraft:cut_sandstone",
+            Self::RedSandstone => "minecraft:cut_red_sandstone",
+            Self::Resin => "minecraft:resin_bricks",
+            Self::Prismarine => "minecraft:prismarine_bricks",
+            Self::MudBrick => "minecraft:packed_mud",
+            Self::Frost => "minecraft:packed_ice_bricks",
+            Self::Calcite => "minecraft:polished_calcite_bricks",
+            Self::Cinnabar => "minecraft:cinnabar_bricks",
+            Self::Sulfur => "minecraft:sulfur_bricks",
+            Self::Quartz => "minecraft:quartz_pillar",
+            Self::Blackstone => "minecraft:polished_blackstone_bricks",
+            Self::NetherBrick => "minecraft:nether_bricks",
+            Self::Soulshale => "minecraft:polished_basalt",
+            Self::End => "minecraft:end_stone_bricks",
         }
     }
 
-    /// Vanilla chiseled/carved block placed for the upper crown of the 2-block monolith.
+    /// Vanilla full-block cap placed on top of the obelisk (also its inventory icon).
     #[must_use]
     pub const fn top_block(self) -> &'static str {
         match self {
             Self::StoneBrick => "minecraft:chiseled_stone_bricks",
-            Self::Andesite => "minecraft:lodestone",
-            Self::Sandstone => "minecraft:chiseled_sandstone",
-            Self::RedSandstone => "minecraft:chiseled_red_sandstone",
             Self::Mossy => "minecraft:mossy_stone_bricks",
             Self::Deepslate => "minecraft:chiseled_deepslate",
-            Self::NetherBrick => "minecraft:chiseled_nether_bricks",
-            Self::Blackstone => "minecraft:chiseled_polished_blackstone",
-            Self::Prismarine => "minecraft:dark_prismarine",
-            Self::Quartz => "minecraft:chiseled_quartz_block",
-            Self::Copper => "minecraft:waxed_chiseled_copper",
             Self::Tuff => "minecraft:chiseled_tuff_bricks",
+            Self::Copper => "minecraft:waxed_chiseled_copper",
+            Self::OxidizedCopper => "minecraft:waxed_oxidized_chiseled_copper",
+            Self::Sandstone => "minecraft:chiseled_sandstone",
+            Self::RedSandstone => "minecraft:chiseled_red_sandstone",
+            Self::Resin => "minecraft:chiseled_resin_bricks",
+            Self::Prismarine => "minecraft:dark_prismarine",
+            Self::MudBrick => "minecraft:mud_bricks",
+            Self::Frost => "minecraft:chiseled_packed_ice",
+            Self::Calcite => "minecraft:calcite_pillar",
+            Self::Cinnabar => "minecraft:chiseled_cinnabar",
+            Self::Sulfur => "minecraft:chiseled_sulfur",
+            Self::Quartz => "minecraft:chiseled_quartz_block",
+            Self::Blackstone => "minecraft:chiseled_polished_blackstone",
+            Self::NetherBrick => "minecraft:chiseled_nether_bricks",
+            Self::Soulshale => "minecraft:chiseled_soulshale",
+            Self::End => "minecraft:purpur_pillar",
         }
     }
 
-    /// Item registry key used for the craftable Waystone item itself (shows the carved crown face).
+    /// Item registry key used for the craftable obelisk item itself (shows the carved top face).
     #[must_use]
     pub const fn item_material(self) -> &'static str {
         self.top_block()
@@ -180,18 +218,26 @@ impl FromStr for WaystoneVariant {
     fn from_str(s: &str) -> Result<Self> {
         let norm = s.trim().to_ascii_lowercase().replace('-', "_");
         match norm.as_str() {
-            "stone" | "stone_brick" | "stone_bricks" => Ok(Self::StoneBrick),
-            "andesite" => Ok(Self::Andesite),
+            "stone" | "stone_brick" | "stone_bricks" | "andesite" => Ok(Self::StoneBrick),
+            "mossy" | "mossy_stone" | "mossy_ruins" => Ok(Self::Mossy),
+            "deepslate" => Ok(Self::Deepslate),
+            "tuff" => Ok(Self::Tuff),
+            "copper" => Ok(Self::Copper),
+            "oxidized" | "oxidized_copper" => Ok(Self::OxidizedCopper),
             "sand" | "sandstone" => Ok(Self::Sandstone),
             "red_sand" | "red_sandstone" => Ok(Self::RedSandstone),
-            "mossy" | "mossy_stone" => Ok(Self::Mossy),
-            "deepslate" => Ok(Self::Deepslate),
-            "nether" | "nether_brick" | "nether_bricks" => Ok(Self::NetherBrick),
-            "blackstone" => Ok(Self::Blackstone),
-            "prismarine" => Ok(Self::Prismarine),
+            "resin" => Ok(Self::Resin),
+            "prismarine" | "ocean" => Ok(Self::Prismarine),
+            "mud" | "mud_brick" | "mud_bricks" => Ok(Self::MudBrick),
+            "frost" | "packed_ice" | "ice" => Ok(Self::Frost),
+            "calcite" => Ok(Self::Calcite),
+            "cinnabar" => Ok(Self::Cinnabar),
+            "sulfur" => Ok(Self::Sulfur),
             "quartz" => Ok(Self::Quartz),
-            "copper" => Ok(Self::Copper),
-            "tuff" => Ok(Self::Tuff),
+            "blackstone" => Ok(Self::Blackstone),
+            "nether" | "nether_brick" | "nether_bricks" => Ok(Self::NetherBrick),
+            "soulshale" | "soul_shale" => Ok(Self::Soulshale),
+            "end" | "end_stone" | "end_stone_brick" => Ok(Self::End),
             _ => Err(Error::UnknownIdentifier {
                 kind: "variant",
                 value: s.to_owned(),
@@ -200,7 +246,7 @@ impl FromStr for WaystoneVariant {
     }
 }
 
-/// Pressure-plate material styles for craftable Warp Plates.
+/// Pressure-plate material styles for craftable Link Plates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WarpPlateVariant {
@@ -217,6 +263,24 @@ pub enum WarpPlateVariant {
     Oak,
     /// Spruce wooden pressure plate.
     Spruce,
+    /// Birch wooden pressure plate.
+    Birch,
+    /// Jungle wooden pressure plate.
+    Jungle,
+    /// Acacia wooden pressure plate.
+    Acacia,
+    /// Dark oak wooden pressure plate.
+    DarkOak,
+    /// Mangrove wooden pressure plate.
+    Mangrove,
+    /// Cherry wooden pressure plate.
+    Cherry,
+    /// Pale oak wooden pressure plate.
+    PaleOak,
+    /// Poplar wooden pressure plate.
+    Poplar,
+    /// Bamboo mosaic pressure plate.
+    Bamboo,
     /// Crimson wooden pressure plate.
     Crimson,
     /// Warped wooden pressure plate.
@@ -224,14 +288,23 @@ pub enum WarpPlateVariant {
 }
 
 impl WarpPlateVariant {
-    /// All supported Warp Plate variants in deterministic display order.
-    pub const ALL: [Self; 8] = [
-        Self::Blackstone,
+    /// All supported Link Plate variants in deterministic display order.
+    pub const ALL: [Self; 17] = [
         Self::Stone,
-        Self::Gold,
+        Self::Blackstone,
         Self::Iron,
+        Self::Gold,
         Self::Oak,
         Self::Spruce,
+        Self::Birch,
+        Self::Jungle,
+        Self::Acacia,
+        Self::DarkOak,
+        Self::Mangrove,
+        Self::Cherry,
+        Self::PaleOak,
+        Self::Poplar,
+        Self::Bamboo,
         Self::Crimson,
         Self::Warped,
     ];
@@ -246,6 +319,15 @@ impl WarpPlateVariant {
             Self::Iron => "iron",
             Self::Oak => "oak",
             Self::Spruce => "spruce",
+            Self::Birch => "birch",
+            Self::Jungle => "jungle",
+            Self::Acacia => "acacia",
+            Self::DarkOak => "dark_oak",
+            Self::Mangrove => "mangrove",
+            Self::Cherry => "cherry",
+            Self::PaleOak => "pale_oak",
+            Self::Poplar => "poplar",
+            Self::Bamboo => "bamboo",
             Self::Crimson => "crimson",
             Self::Warped => "warped",
         }
@@ -255,14 +337,23 @@ impl WarpPlateVariant {
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Blackstone => "Blackstone Warp Plate",
-            Self::Stone => "Stone Warp Plate",
-            Self::Gold => "Gold Warp Plate",
-            Self::Iron => "Iron Warp Plate",
-            Self::Oak => "Oak Warp Plate",
-            Self::Spruce => "Spruce Warp Plate",
-            Self::Crimson => "Crimson Warp Plate",
-            Self::Warped => "Warped Warp Plate",
+            Self::Blackstone => "Blackstone Link Plate",
+            Self::Stone => "Stone Link Plate",
+            Self::Gold => "Gold Link Plate",
+            Self::Iron => "Iron Link Plate",
+            Self::Oak => "Oak Link Plate",
+            Self::Spruce => "Spruce Link Plate",
+            Self::Birch => "Birch Link Plate",
+            Self::Jungle => "Jungle Link Plate",
+            Self::Acacia => "Acacia Link Plate",
+            Self::DarkOak => "Dark Oak Link Plate",
+            Self::Mangrove => "Mangrove Link Plate",
+            Self::Cherry => "Cherry Link Plate",
+            Self::PaleOak => "Pale Oak Link Plate",
+            Self::Poplar => "Poplar Link Plate",
+            Self::Bamboo => "Bamboo Link Plate",
+            Self::Crimson => "Crimson Link Plate",
+            Self::Warped => "Warped Link Plate",
         }
     }
 
@@ -276,30 +367,24 @@ impl WarpPlateVariant {
             Self::Iron => "minecraft:heavy_weighted_pressure_plate",
             Self::Oak => "minecraft:oak_pressure_plate",
             Self::Spruce => "minecraft:spruce_pressure_plate",
+            Self::Birch => "minecraft:birch_pressure_plate",
+            Self::Jungle => "minecraft:jungle_pressure_plate",
+            Self::Acacia => "minecraft:acacia_pressure_plate",
+            Self::DarkOak => "minecraft:dark_oak_pressure_plate",
+            Self::Mangrove => "minecraft:mangrove_pressure_plate",
+            Self::Cherry => "minecraft:cherry_pressure_plate",
+            Self::PaleOak => "minecraft:pale_oak_pressure_plate",
+            Self::Poplar => "minecraft:poplar_pressure_plate",
+            Self::Bamboo => "minecraft:bamboo_pressure_plate",
             Self::Crimson => "minecraft:crimson_pressure_plate",
             Self::Warped => "minecraft:warped_pressure_plate",
         }
     }
 
-    /// Item registry key used for the craftable Warp Plate item itself.
+    /// Item registry key used for the craftable Link Plate item itself.
     #[must_use]
     pub const fn item_material(self) -> &'static str {
         self.block_id()
-    }
-
-    /// Crafting base ingredient registry key (5x in the `" A " / "BEB" / "BBB"` pattern).
-    #[must_use]
-    pub const fn craft_ingredient(self) -> &'static str {
-        match self {
-            Self::Blackstone => "minecraft:polished_blackstone",
-            Self::Stone => "minecraft:stone",
-            Self::Gold => "minecraft:gold_ingot",
-            Self::Iron => "minecraft:iron_ingot",
-            Self::Oak => "minecraft:oak_planks",
-            Self::Spruce => "minecraft:spruce_planks",
-            Self::Crimson => "minecraft:crimson_planks",
-            Self::Warped => "minecraft:warped_planks",
-        }
     }
 }
 
@@ -321,6 +406,15 @@ impl FromStr for WarpPlateVariant {
             "iron" | "heavy_weighted" => Ok(Self::Iron),
             "oak" => Ok(Self::Oak),
             "spruce" => Ok(Self::Spruce),
+            "birch" => Ok(Self::Birch),
+            "jungle" => Ok(Self::Jungle),
+            "acacia" => Ok(Self::Acacia),
+            "dark_oak" | "darkoak" => Ok(Self::DarkOak),
+            "mangrove" => Ok(Self::Mangrove),
+            "cherry" => Ok(Self::Cherry),
+            "pale_oak" | "paleoak" => Ok(Self::PaleOak),
+            "poplar" => Ok(Self::Poplar),
+            "bamboo" => Ok(Self::Bamboo),
             "crimson" => Ok(Self::Crimson),
             "warped" => Ok(Self::Warped),
             _ => Err(Error::UnknownIdentifier {
@@ -462,8 +556,38 @@ impl BlockCoord {
 pub struct DimensionPos {
     /// Base block coordinate.
     pub coord: BlockCoord,
-    /// Facing yaw in degrees when players arrive.
+    /// Placement or arrival yaw in degrees. Waystones use the placer's look yaw to pick the arrival side.
     pub yaw: f32,
+}
+
+/// Horizontal offsets around a Waystone in clockwise order, starting due north (`z - 1`).
+const LANDING_RING: [(i32, i32); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+
+/// Returns the eight horizontal landing offsets around a Waystone ordered for the placer's yaw.
+///
+/// Minecraft yaw `0°` looks south, `90°` west, `180°` north, and `-90°`/`270°` east. The placer
+/// stood on the side opposite their look direction, so yaw `180°` (looking north) starts with
+/// `(0, 1)` — the south side of the Waystone. Remaining offsets fan out toward adjacent sides.
+#[must_use]
+pub fn landing_offsets_for_yaw(yaw: f32) -> [(i32, i32); 8] {
+    let yaw = if yaw.is_finite() { yaw } else { 0.0 };
+    let sector = (((yaw.rem_euclid(360.0) + 22.5) / 45.0).floor() as isize).rem_euclid(8) as usize;
+    const DELTAS: [isize; 8] = [0, 1, -1, 2, -2, 3, -3, 4];
+    let mut offsets = [(0, 0); 8];
+    for (slot, delta) in DELTAS.into_iter().enumerate() {
+        let index = (sector as isize + delta).rem_euclid(8) as usize;
+        offsets[slot] = LANDING_RING[index];
+    }
+    offsets
 }
 
 impl DimensionPos {
@@ -608,17 +732,17 @@ impl PlayerProfile {
 /// Special travel and monument items managed by StonyWaystones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TravelItemKind {
-    /// Craftable Waystone monument item of a specific stone variant.
+    /// Craftable obelisk monument item of a specific block variant.
     Waystone(WaystoneVariant),
-    /// Reusable stone that opens the Waystones GUI anywhere (on cooldown).
+    /// Reusable Lodestar that opens the Obelisks GUI anywhere (on cooldown).
     WarpStone,
-    /// Single-use scroll that opens the Waystones GUI anywhere (no XP cost).
+    /// Single-use Gilded Eye that opens the Obelisks GUI anywhere (no XP cost).
     WarpScroll,
-    /// Single-use scroll that warps directly to the player's last used Waystone.
+    /// Single-use Recall Shard that warps directly to the player's last used Obelisk.
     ReturnScroll,
-    /// Single-use scroll that binds to a specific Waystone (sneak-right-click) and warps there.
+    /// Single-use Bound Pearl that binds to a specific Obelisk (sneak-right-click) and warps there.
     BoundScroll,
-    /// Craftable pressure-plate warp pad that teleports anyone who steps on it to a linked Waystone.
+    /// Craftable pressure-plate Link Plate that teleports anyone who steps on it to a linked Obelisk.
     WarpPlate(WarpPlateVariant),
 }
 
@@ -636,21 +760,36 @@ impl TravelItemKind {
         }
     }
 
-    /// Parses a CLI item type (`waystone`, `warp_stone`, `warp_scroll`, `return_scroll`, `bound_scroll`, `warp_plate`).
+    /// Human-friendly item label used in player-facing messages and recipe UI.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Waystone(_) => "Obelisk",
+            Self::WarpStone => "Lodestar",
+            Self::WarpScroll => "Gilded Eye",
+            Self::ReturnScroll => "Recall Shard",
+            Self::BoundScroll => "Bound Pearl",
+            Self::WarpPlate(_) => "Link Plate",
+        }
+    }
+
+    /// Parses a CLI item type (`waystone`/`obelisk`, `lodestar`/`warp_stone`,
+    /// `gilded_eye`/`warp_scroll`, `recall_shard`/`return_scroll`,
+    /// `bound_pearl`/`bound_scroll`, `link_plate`/`warp_plate`).
     pub fn parse_cli(item: &str, variant: Option<&str>) -> Result<Self> {
         match item.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "waystone" | "stone" => {
+            "waystone" | "obelisk" | "stone" => {
                 let v = match variant {
                     Some(raw) if !raw.trim().is_empty() => raw.parse::<WaystoneVariant>()?,
                     _ => WaystoneVariant::StoneBrick,
                 };
                 Ok(Self::Waystone(v))
             }
-            "warp_stone" | "warpstone" => Ok(Self::WarpStone),
-            "warp_scroll" | "warpscroll" => Ok(Self::WarpScroll),
-            "return_scroll" | "returnscroll" => Ok(Self::ReturnScroll),
-            "bound_scroll" | "boundscroll" => Ok(Self::BoundScroll),
-            "warp_plate" | "warpplate" => {
+            "warp_stone" | "warpstone" | "lodestar" => Ok(Self::WarpStone),
+            "warp_scroll" | "warpscroll" | "gilded_eye" | "gilded" => Ok(Self::WarpScroll),
+            "return_scroll" | "returnscroll" | "recall_shard" | "recall" => Ok(Self::ReturnScroll),
+            "bound_scroll" | "boundscroll" | "bound_pearl" | "bound" => Ok(Self::BoundScroll),
+            "warp_plate" | "warpplate" | "link_plate" | "linkplate" => {
                 let v = match variant {
                     Some(raw) if !raw.trim().is_empty() => raw.parse::<WarpPlateVariant>()?,
                     _ => WarpPlateVariant::Blackstone,
@@ -716,4 +855,119 @@ pub fn sanitize_name(raw: &str) -> Result<String> {
         ));
     }
     Ok(trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::landing_offsets_for_yaw;
+
+    fn assert_all_offsets_present(offsets: [(i32, i32); 8]) {
+        let mut sorted = offsets.to_vec();
+        sorted.sort_unstable();
+        let mut expected = vec![
+            (0, 1),
+            (1, 0),
+            (0, -1),
+            (-1, 0),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ];
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
+    }
+
+    #[test]
+    fn landing_side_is_opposite_the_placer_look_direction() {
+        // Looking north (yaw 180) means the placer stood south (+z) of the Waystone.
+        assert_eq!(landing_offsets_for_yaw(180.0)[0], (0, 1));
+        // Looking south (yaw 0) means the placer stood north (-z).
+        assert_eq!(landing_offsets_for_yaw(0.0)[0], (0, -1));
+        // Looking west (yaw 90) means the placer stood east (+x).
+        assert_eq!(landing_offsets_for_yaw(90.0)[0], (1, 0));
+        // Looking east (yaw -90 / 270) means the placer stood west (-x).
+        assert_eq!(landing_offsets_for_yaw(-90.0)[0], (-1, 0));
+        assert_eq!(landing_offsets_for_yaw(270.0)[0], (-1, 0));
+    }
+
+    #[test]
+    fn landing_offsets_handle_diagonals_wrapping_and_non_finite_yaw() {
+        assert_eq!(landing_offsets_for_yaw(45.0)[0], (1, -1));
+        assert_eq!(landing_offsets_for_yaw(135.0)[0], (1, 1));
+        assert_eq!(landing_offsets_for_yaw(225.0)[0], (-1, 1));
+        assert_eq!(landing_offsets_for_yaw(315.0)[0], (-1, -1));
+        // Equivalent angles wrap cleanly.
+        assert_eq!(landing_offsets_for_yaw(540.0)[0], (0, 1));
+        assert_eq!(landing_offsets_for_yaw(-180.0)[0], (0, 1));
+        assert_eq!(landing_offsets_for_yaw(f32::NAN)[0], (0, -1));
+        for yaw in [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0] {
+            assert_all_offsets_present(landing_offsets_for_yaw(yaw));
+        }
+    }
+
+    #[test]
+    fn obelisk_variants_have_unique_keys_and_vanilla_icons() {
+        use super::WaystoneVariant;
+        use std::collections::HashSet;
+
+        assert_eq!(WaystoneVariant::ALL.len(), 20);
+        let mut keys = HashSet::new();
+        let mut base_blocks = HashSet::new();
+        let mut top_blocks = HashSet::new();
+        for variant in WaystoneVariant::ALL {
+            assert!(
+                keys.insert(variant.key()),
+                "duplicate key {}",
+                variant.key()
+            );
+            assert!(
+                base_blocks.insert(variant.base_block()),
+                "duplicate base block {}",
+                variant.base_block()
+            );
+            assert!(
+                top_blocks.insert(variant.top_block()),
+                "duplicate top block {}",
+                variant.top_block()
+            );
+            assert!(variant.display_name().ends_with(" Obelisk"));
+        }
+    }
+
+    #[test]
+    fn link_plate_variants_cover_all_17_vanilla_plates() {
+        use super::WarpPlateVariant;
+        use std::collections::HashSet;
+
+        assert_eq!(WarpPlateVariant::ALL.len(), 17);
+        let mut keys = HashSet::new();
+        let plates: HashSet<&str> = WarpPlateVariant::ALL
+            .into_iter()
+            .map(|variant| {
+                assert!(
+                    keys.insert(variant.key()),
+                    "duplicate key {}",
+                    variant.key()
+                );
+                assert!(variant.display_name().ends_with(" Link Plate"));
+                variant.block_id()
+            })
+            .collect();
+        assert_eq!(plates.len(), 17);
+    }
+
+    #[test]
+    fn legacy_andesite_variant_migrates_to_stone_brick() {
+        use super::WaystoneVariant;
+        use std::str::FromStr;
+
+        assert_eq!(
+            WaystoneVariant::from_str("andesite").expect("legacy parse"),
+            WaystoneVariant::StoneBrick
+        );
+        let parsed: WaystoneVariant =
+            serde_json::from_str("\"andesite\"").expect("legacy deserialize");
+        assert_eq!(parsed, WaystoneVariant::StoneBrick);
+    }
 }

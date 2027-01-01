@@ -191,63 +191,21 @@ pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
     let reorder = CommandNode::literal("reorder").then(reorder_ws);
 
     // give <player> <item> [variant|amount] [amount]
-    let give_waystone = CommandNode::literal("waystone")
-        .execute(GiveExec {
-            runtime: runtime.clone(),
-            item_key: "waystone",
-        })
-        .then(
-            CommandNode::argument(
-                "variant_or_amount",
-                &ArgumentType::String(StringType::SingleWord),
-            )
-            .suggest(VariantSuggest { is_plate: false })
-            .execute(GiveExec {
-                runtime: runtime.clone(),
-                item_key: "waystone",
-            })
-            .then(
-                CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
-                    .execute(GiveExec {
-                        runtime: runtime.clone(),
-                        item_key: "waystone",
-                    }),
-            ),
-        );
-
-    let give_warp_plate = CommandNode::literal("warp_plate")
-        .execute(GiveExec {
-            runtime: runtime.clone(),
-            item_key: "warp_plate",
-        })
-        .then(
-            CommandNode::argument(
-                "variant_or_amount",
-                &ArgumentType::String(StringType::SingleWord),
-            )
-            .suggest(VariantSuggest { is_plate: true })
-            .execute(GiveExec {
-                runtime: runtime.clone(),
-                item_key: "warp_plate",
-            })
-            .then(
-                CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
-                    .execute(GiveExec {
-                        runtime: runtime.clone(),
-                        item_key: "warp_plate",
-                    }),
-            ),
-        );
-
     let give_player =
         CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
             .suggest(OnlinePlayersSuggest)
-            .then(give_waystone)
-            .then(give_warp_plate)
+            .then(give_variant_item(runtime.clone(), "waystone", false))
+            .then(give_variant_item(runtime.clone(), "obelisk", false))
+            .then(give_variant_item(runtime.clone(), "warp_plate", true))
+            .then(give_variant_item(runtime.clone(), "link_plate", true))
             .then(give_simple_item(runtime.clone(), "warp_stone"))
+            .then(give_simple_item(runtime.clone(), "lodestar"))
             .then(give_simple_item(runtime.clone(), "warp_scroll"))
+            .then(give_simple_item(runtime.clone(), "gilded_eye"))
             .then(give_simple_item(runtime.clone(), "return_scroll"))
-            .then(give_simple_item(runtime.clone(), "bound_scroll"));
+            .then(give_simple_item(runtime.clone(), "recall_shard"))
+            .then(give_simple_item(runtime.clone(), "bound_scroll"))
+            .then(give_simple_item(runtime.clone(), "bound_pearl"));
     let give = CommandNode::literal("give").then(give_player);
 
     // place <name> [variant]
@@ -442,6 +400,29 @@ pub fn build_for_root(runtime: Arc<Runtime>, root_name: &str) -> Command {
         .then(reload)
 }
 
+fn give_variant_item(runtime: Arc<Runtime>, item_key: &'static str, is_plate: bool) -> CommandNode {
+    CommandNode::literal(item_key)
+        .execute(GiveExec {
+            runtime: runtime.clone(),
+            item_key,
+        })
+        .then(
+            CommandNode::argument(
+                "variant_or_amount",
+                &ArgumentType::String(StringType::SingleWord),
+            )
+            .suggest(VariantSuggest { is_plate })
+            .execute(GiveExec {
+                runtime: runtime.clone(),
+                item_key,
+            })
+            .then(
+                CommandNode::argument("amount", &ArgumentType::Integer((Some(1), Some(64))))
+                    .execute(GiveExec { runtime, item_key }),
+            ),
+        )
+}
+
 fn give_simple_item(runtime: Arc<Runtime>, item_key: &'static str) -> CommandNode {
     CommandNode::literal(item_key)
         .execute(GiveExec {
@@ -508,7 +489,7 @@ impl CommandHandler for MenuExec {
         let Some(player) = sender.as_player() else {
             send(
                 &sender,
-                "&6[SW]&r &cOnly players can open the Waystones GUI.",
+                "&6[SW]&r &cOnly players can open the Obelisks GUI.",
             );
             return Ok(1);
         };
@@ -598,7 +579,7 @@ impl CommandHandler for WarpExec {
             .map(|s| strip_outer_quotes(&s))
             .unwrap_or_default();
         if target_name.is_empty() {
-            send(&sender, "&6[SW]&r &cUsage: &b/sws warp <waystone>");
+            send(&sender, "&6[SW]&r &cUsage: &b/sws warp <obelisk>");
             return Ok(1);
         }
         let ident = sender_identity(&self.runtime, &sender).await;
@@ -609,7 +590,7 @@ impl CommandHandler for WarpExec {
             .ok()
             .and_then(|s| resolve_visible_waystone(&s, &target_name, &ident).map(|w| w.id));
         let Some(id) = target_id else {
-            send(&sender, "&6[SW]&r &cWaystone not found.");
+            send(&sender, "&6[SW]&r &cObelisk not found.");
             return Ok(1);
         };
         if let Err(err) = self.runtime.start_warp(&player, id, false, false).await {
@@ -749,7 +730,10 @@ impl CommandHandler for GiveExec {
         let Some(player_name) = arg_string(&args, "player") else {
             return Ok(1);
         };
-        let has_variant = matches!(self.item_key, "waystone" | "warp_plate");
+        let has_variant = matches!(
+            self.item_key,
+            "waystone" | "obelisk" | "warp_plate" | "link_plate"
+        );
         let explicit_amount = arg_int(&args, "amount");
         let (variant_arg, amount_arg) = if has_variant {
             match arg_string(&args, "variant_or_amount") {
@@ -973,7 +957,7 @@ impl CommandHandler for RebuildExec {
         send(
             &sender,
             &format!(
-                "&6[SW]&r &aRebuilt &f{rebuilt_ws}&a Waystone monument(s) and &f{rebuilt_plates}&a Warp Plate(s) &7({skipped} skipped in unloaded worlds)&a."
+                "&6[SW]&r &aRebuilt &f{rebuilt_ws}&a Obelisk monument(s) and &f{rebuilt_plates}&a Link Plate(s) &7({skipped} skipped in unloaded worlds)&a."
             ),
         );
         Ok(1)
@@ -1495,23 +1479,23 @@ fn send_help(sender: &CommandSender, page: usize) {
     if page == 1 {
         send(
             sender,
-            "&b/sws recipes &8- &7Browse all 24 crafting recipes in-game",
+            "&b/sws recipes &8- &7Browse all 41 crafting recipes in-game",
         );
         send(
             sender,
-            "&b/sws list [page] &8- &7List your visible Waystones",
+            "&b/sws list [page] &8- &7List your visible Obelisks",
         );
         send(
             sender,
-            "&b/sws pin <name> &8- &7Pin or unpin a Waystone to the top",
+            "&b/sws pin <name> &8- &7Pin or unpin an Obelisk to the top",
         );
         send(
             sender,
-            "&b/sws hide|unhide <name> &8- &7Hide or show a Waystone in your GUI",
+            "&b/sws hide|unhide <name> &8- &7Hide or show an Obelisk in your GUI",
         );
         send(
             sender,
-            "&b/sws forget <name> &8- &7Forget a discovered Waystone",
+            "&b/sws forget <name> &8- &7Forget a discovered Obelisk",
         );
         send(
             sender,
@@ -1519,11 +1503,11 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
-            "&b/sws rename <waystone> <new-name> &8- &7Rename a Waystone you own",
+            "&b/sws rename <obelisk> <new-name> &8- &7Rename an Obelisk you own",
         );
         send(
             sender,
-            "&b/sws icon <waystone> [item|reset] &8- &7Set or reset its GUI icon",
+            "&b/sws icon <obelisk> [item|reset] &8- &7Set or reset its GUI icon",
         );
         send(
             sender,
@@ -1540,7 +1524,7 @@ fn send_help(sender: &CommandSender, page: usize) {
     } else {
         send(
             sender,
-            "&b/sws menu &8- &7Open the Waystones GUI anywhere (if allowed)",
+            "&b/sws menu &8- &7Open the Obelisks GUI anywhere (if allowed)",
         );
         send(
             sender,
@@ -1560,7 +1544,7 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
-            "&b/sws remove <name> &8- &7Dismantle a Waystone cleanly",
+            "&b/sws remove <name> &8- &7Dismantle an Obelisk cleanly",
         );
         send(
             sender,
@@ -1568,7 +1552,7 @@ fn send_help(sender: &CommandSender, page: usize) {
         );
         send(
             sender,
-            "&b/sws place <name> [variant] &8- &7Place a Waystone at your feet",
+            "&b/sws place <name> [variant] &8- &7Place an Obelisk at your feet",
         );
         send(
             sender,
@@ -1594,7 +1578,7 @@ fn cmd_info(runtime: &Arc<Runtime>, sender: &CommandSender) {
     send(
         sender,
         &format!(
-            "&7Waystones: &f{} &8| &7Warp Plates: &f{} &8| &7Players: &f{} &8| &7Rev: &f#{}",
+            "&7Obelisks: &f{} &8| &7Link Plates: &f{} &8| &7Players: &f{} &8| &7Rev: &f#{}",
             svc.waystone_count(),
             svc.warp_plate_count(),
             svc.player_count(),
@@ -1647,7 +1631,7 @@ async fn cmd_list(runtime: &Arc<Runtime>, sender: &CommandSender, page: usize) {
     send(
         sender,
         &format!(
-            "&6[SW]&r &eWaystones &7({} total, page {}/{})",
+            "&6[SW]&r &eObelisks &7({} total, page {}/{})",
             slice.total_items, slice.page, slice.total_pages
         ),
     );
@@ -1727,7 +1711,7 @@ async fn cmd_give(
         sender,
         &format!(
             "&6[SW]&r &aGave &f{amount}x {}&a to &f{}&a.",
-            kind.pdc_kind(),
+            kind.display_name(),
             target.get_name()
         ),
     );
@@ -1837,7 +1821,7 @@ async fn cmd_rename(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name: &st
             ui::refresh_plates_targeting_waystone(runtime, ws.id).await;
             send(
                 sender,
-                &format!("&6[SW]&r &aRenamed Waystone to &f{}&a.", ws.name),
+                &format!("&6[SW]&r &aRenamed Obelisk to &f{}&a.", ws.name),
             );
         }
         Err(err) => send(
@@ -1881,7 +1865,7 @@ async fn cmd_icon(
                 .ok()
                 .and_then(|s| resolve_visible_waystone(&s, ws_name, &ident));
             let Some(ws) = ws_opt else {
-                send(sender, "&6[SW]&r &cWaystone not found.");
+                send(sender, "&6[SW]&r &cObelisk not found.");
                 return;
             };
             let use_pedestal = runtime
@@ -2040,7 +2024,7 @@ async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str
             let state = if ws.show_hologram { "shown" } else { "hidden" };
             send(
                 sender,
-                &format!("&6[SW]&r &aHologram {state} for Waystone &f{}&a.", ws.name),
+                &format!("&6[SW]&r &aHologram {state} for Obelisk &f{}&a.", ws.name),
             );
         }
         Ok(HoloTarget::Plate(plate)) => {
@@ -2053,7 +2037,7 @@ async fn cmd_hologram(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str
             send(
                 sender,
                 &format!(
-                    "&6[SW]&r &aHologram {state} for Warp Plate &f{}&a.",
+                    "&6[SW]&r &aHologram {state} for Link Plate &f{}&a.",
                     plate.name
                 ),
             );
@@ -2080,7 +2064,7 @@ async fn cmd_share_list(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name:
         return;
     };
     let Some(ws) = resolve_visible_waystone(&svc, ws_name, &ident) else {
-        send(sender, "&6[SW]&r &cWaystone not found.");
+        send(sender, "&6[SW]&r &cObelisk not found.");
         return;
     };
     if let Some(actor) = ident.actor_uuid
@@ -2088,7 +2072,7 @@ async fn cmd_share_list(runtime: &Arc<Runtime>, sender: &CommandSender, ws_name:
     {
         send(
             sender,
-            "&6[SW]&r &cOnly the waystone owner or a manager can view its share list.",
+            "&6[SW]&r &cOnly the obelisk owner or a manager can view its share list.",
         );
         return;
     }
@@ -2124,7 +2108,7 @@ async fn cmd_share_mut(
         return;
     };
     let Some(ws) = resolve_visible_waystone(&svc, ws_name, &ident) else {
-        send(sender, "&6[SW]&r &cWaystone not found.");
+        send(sender, "&6[SW]&r &cObelisk not found.");
         return;
     };
     if add {
@@ -2162,14 +2146,14 @@ async fn cmd_share_mut(
 
 async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, hidden: bool) {
     let Some(player) = sender.as_player() else {
-        send(sender, "&6[SW]&r &cOnly players can hide/unhide waystones.");
+        send(sender, "&6[SW]&r &cOnly players can hide/unhide obelisks.");
         return;
     };
     if name.is_empty() {
         let verb = if hidden { "hide" } else { "unhide" };
         send(
             sender,
-            &format!("&6[SW]&r &cUsage: &b/sws {verb} <waystone>"),
+            &format!("&6[SW]&r &cUsage: &b/sws {verb} <obelisk>"),
         );
         return;
     }
@@ -2190,7 +2174,7 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, hi
             let verb = if hidden { "Hidden" } else { "Restored" };
             send(
                 sender,
-                &format!("&6[SW]&r &a{verb} &f{clean}&a in your Waystones list."),
+                &format!("&6[SW]&r &a{verb} &f{clean}&a in your Obelisks list."),
             );
         }
         Err(err) => send(
@@ -2202,11 +2186,11 @@ async fn cmd_hide(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str, hi
 
 async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     let Some(player) = sender.as_player() else {
-        send(sender, "&6[SW]&r &cOnly players can forget waystones.");
+        send(sender, "&6[SW]&r &cOnly players can forget obelisks.");
         return;
     };
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/sws forget <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws forget <obelisk>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2223,7 +2207,7 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) 
         }
     };
     match res {
-        Ok((true, clean)) => send(sender, &format!("&6[SW]&r &eForgot Waystone &f{clean}&e.")),
+        Ok((true, clean)) => send(sender, &format!("&6[SW]&r &eForgot Obelisk &f{clean}&e.")),
         Ok((false, clean)) => send(
             sender,
             &format!("&6[SW]&r &7You had not discovered {clean}."),
@@ -2237,11 +2221,11 @@ async fn cmd_forget(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) 
 
 async fn cmd_pin(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     let Some(player) = sender.as_player() else {
-        send(sender, "&6[SW]&r &cOnly players can pin waystones.");
+        send(sender, "&6[SW]&r &cOnly players can pin obelisks.");
         return;
     };
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/sws pin <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws pin <obelisk>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2278,7 +2262,7 @@ async fn cmd_reorder(
     let Some(player) = sender.as_player() else {
         send(
             sender,
-            "&6[SW]&r &cOnly players can reorder their waystone list.",
+            "&6[SW]&r &cOnly players can reorder their obelisk list.",
         );
         return;
     };
@@ -2311,7 +2295,7 @@ async fn cmd_reorder(
 
 async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) {
     if name.is_empty() {
-        send(sender, "&6[SW]&r &cUsage: &b/sws remove <waystone>");
+        send(sender, "&6[SW]&r &cUsage: &b/sws remove <obelisk>");
         return;
     }
     let ident = sender_identity(runtime, sender).await;
@@ -2343,7 +2327,7 @@ async fn cmd_remove(runtime: &Arc<Runtime>, sender: &CommandSender, name: &str) 
             }
             send(
                 sender,
-                &format!("&6[SW]&r &eRemoved Waystone &f{}&e.", removed.name),
+                &format!("&6[SW]&r &eRemoved Obelisk &f{}&e.", removed.name),
             );
         }
         Err(err) => send(
@@ -2379,7 +2363,7 @@ async fn cmd_reload(runtime: &Arc<Runtime>, sender: &CommandSender) {
     send(
         sender,
         &format!(
-            "&6[SW]&r &aReloaded config.toml and synced &f{rebuilt_ws}&a Waystone nameplate(s) and &f{rebuilt_plates}&a Warp Plate nameplate(s)."
+            "&6[SW]&r &aReloaded config.toml and synced &f{rebuilt_ws}&a Obelisk nameplate(s) and &f{rebuilt_plates}&a Link Plate nameplate(s)."
         ),
     );
 }
@@ -2424,7 +2408,7 @@ mod tests {
             Some("Alpha Base".to_owned())
         );
         assert_eq!(
-            extract_share_target_from_input("waystones share Citadel remove "),
+            extract_share_target_from_input("obelisks share Citadel remove "),
             Some("Citadel".to_owned())
         );
         assert_eq!(

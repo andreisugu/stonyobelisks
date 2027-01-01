@@ -7,10 +7,26 @@ vanilla 26.4.1 textures.
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-TEX_ROOT = Path(
-    "/var/home/restlessstone/.local/share/horizon-launcher/versions/"
-    "nightly-2026-12-29-fbf1ec3/.local/horizon-client/26.4.1/assets/minecraft/textures"
-)
+HORIZON_VERSIONS = Path("/home/restlessstone/.local/share/horizon-launcher/versions")
+
+
+def find_tex_root() -> Path:
+    candidates = sorted(
+        HORIZON_VERSIONS.glob(
+            "nightly-*/.local/horizon-client/26.*/assets/minecraft/textures"
+        ),
+        reverse=True,
+    )
+    for candidate in candidates:
+        if (candidate / "block" / "stone_bricks.png").exists():
+            return candidate
+    return (
+        HORIZON_VERSIONS
+        / "nightly-2026-12-29-fbf1ec3/.local/horizon-client/26.4.1/assets/minecraft/textures"
+    )
+
+
+TEX_ROOT = find_tex_root()
 OUT_DIR = Path("/home/restlessstone/Projects/stonywaystones/docs/storefront/recipes")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -38,12 +54,17 @@ BADGE_ACCENT = (196, 162, 255, 255)
 TOP_TEXTURE_OVERRIDES: dict[str, str] = {
     "block/lodestone_side": "block/lodestone_top",
     "block/sandstone": "block/sandstone_top",
+    "block/cut_sandstone": "block/sandstone_top",
     "block/chiseled_sandstone": "block/sandstone_top",
     "block/red_sandstone": "block/red_sandstone_top",
+    "block/cut_red_sandstone": "block/red_sandstone_top",
     "block/chiseled_red_sandstone": "block/red_sandstone_top",
-    "block/quartz_block_side": "block/quartz_block_top",
+    "block/quartz_pillar_side": "block/quartz_pillar_top",
     "block/chiseled_quartz_block": "block/chiseled_quartz_block_top",
     "block/chiseled_tuff_bricks": "block/chiseled_tuff_bricks_top",
+    "block/polished_basalt_side": "block/polished_basalt_top",
+    "block/calcite_pillar_side": "block/calcite_pillar_top",
+    "block/purpur_pillar_side": "block/purpur_pillar_top",
 }
 
 
@@ -329,33 +350,43 @@ def render_recipe_card(
     return img
 
 
-WAYSTONES = [
-    ("Stone Brick Waystone", "1 / 12", "block/stone_bricks", "block/chiseled_stone_bricks", "3x Stone Bricks"),
-    ("Andesite Waystone", "2 / 12", "block/andesite", "block/lodestone_side", "3x Andesite"),
-    ("Sandstone Waystone", "3 / 12", "block/sandstone", "block/chiseled_sandstone", "3x Sandstone"),
-    ("Red Sandstone Waystone", "4 / 12", "block/red_sandstone", "block/chiseled_red_sandstone", "3x Red Sandstone"),
-    ("Mossy Waystone", "5 / 12", "block/mossy_stone_bricks", "block/mossy_stone_bricks", "3x Mossy Stone Bricks"),
-    ("Deepslate Waystone", "6 / 12", "block/cobbled_deepslate", "block/chiseled_deepslate", "3x Cobbled Deepslate"),
-    ("Nether Brick Waystone", "7 / 12", "block/nether_bricks", "block/chiseled_nether_bricks", "3x Nether Bricks"),
-    ("Blackstone Waystone", "8 / 12", "block/polished_blackstone_bricks", "block/chiseled_polished_blackstone", "3x Polished Blackstone Bricks"),
-    ("Prismarine Waystone", "9 / 12", "block/prismarine_bricks", "block/dark_prismarine", "3x Prismarine Bricks"),
-    ("Quartz Waystone", "10 / 12", "block/quartz_block_side", "block/chiseled_quartz_block", "3x Block of Quartz"),
-    ("Copper Waystone", "11 / 12", "block/copper_block", "block/chiseled_copper", "3x Block of Copper (Waxed)"),
-    ("Tuff Waystone", "12 / 12", "block/tuff", "block/chiseled_tuff_bricks", "3x Tuff"),
+OBELISKS = [
+    ("Stone Brick Obelisk", "1 / 20", "block/stone_bricks", "block/chiseled_stone_bricks", "Stone Bricks"),
+    ("Mossy Ruins Obelisk", "2 / 20", "block/mossy_cobblestone", "block/mossy_stone_bricks", "Mossy Cobblestone"),
+    ("Deepslate Obelisk", "3 / 20", "block/deepslate_bricks", "block/chiseled_deepslate", "Deepslate Bricks"),
+    ("Tuff Obelisk", "4 / 20", "block/tuff_bricks", "block/chiseled_tuff_bricks", "Tuff Bricks"),
+    ("Copper Obelisk", "5 / 20", "block/cut_copper", "block/chiseled_copper", "Waxed Cut Copper"),
+    ("Oxidized Copper Obelisk", "6 / 20", "block/oxidized_cut_copper", "block/oxidized_chiseled_copper", "Waxed Oxidized Cut Copper"),
+    ("Sandstone Obelisk", "7 / 20", "block/cut_sandstone", "block/chiseled_sandstone", "Cut Sandstone"),
+    ("Red Sandstone Obelisk", "8 / 20", "block/cut_red_sandstone", "block/chiseled_red_sandstone", "Cut Red Sandstone"),
+    ("Resin Obelisk", "9 / 20", "block/resin_bricks", "block/chiseled_resin_bricks", "Resin Bricks"),
+    ("Ocean Obelisk", "10 / 20", "block/prismarine_bricks", "block/dark_prismarine", "Prismarine Bricks"),
+    ("Mud Brick Obelisk", "11 / 20", "block/packed_mud", "block/mud_bricks", "Packed Mud"),
+    ("Frost Obelisk", "12 / 20", "block/packed_ice_bricks", "block/chiseled_packed_ice", "Packed Ice Bricks"),
+    ("Calcite Obelisk", "13 / 20", "block/polished_calcite_bricks", "block/calcite_pillar_side", "Polished Calcite Bricks"),
+    ("Cinnabar Obelisk", "14 / 20", "block/cinnabar_bricks", "block/chiseled_cinnabar", "Cinnabar Bricks"),
+    ("Sulfur Obelisk", "15 / 20", "block/sulfur_bricks", "block/chiseled_sulfur", "Sulfur Bricks"),
+    ("Quartz Obelisk", "16 / 20", "block/quartz_pillar_side", "block/chiseled_quartz_block", "Quartz Pillar"),
+    ("Blackstone Obelisk", "17 / 20", "block/polished_blackstone_bricks", "block/chiseled_polished_blackstone", "Polished Blackstone Bricks"),
+    ("Nether Brick Obelisk", "18 / 20", "block/nether_bricks", "block/chiseled_nether_bricks", "Nether Bricks"),
+    ("Soulshale Obelisk", "19 / 20", "block/polished_basalt_side", "block/chiseled_soulshale", "Polished Basalt"),
+    ("End Obelisk", "20 / 20", "block/end_stone_bricks", "block/purpur_pillar_side", "End Stone Bricks"),
 ]
 
+OBSIDIAN = ("block/obsidian", True, False)
 AMETHYST = ("item/amethyst_shard", False, False)
 ENDER_EYE = ("item/ender_eye", False, False)
 ENDER_PEARL = ("item/ender_pearl", False, False)
 LODESTONE = ("block/lodestone_side", True, False)
 
 ws_frames = []
-for name, idx_label, base_tex, out_tex, base_label in WAYSTONES:
+for name, idx_label, base_tex, out_tex, base_label in OBELISKS:
     base = (base_tex, True, False)
+    top = (out_tex, True, False)
     grid = [
-        [None, AMETHYST, None],
-        [ENDER_EYE, LODESTONE, ENDER_EYE],
-        [base, base, base],
+        [None, top, None],
+        [base, ENDER_PEARL, base],
+        [OBSIDIAN, LODESTONE, OBSIDIAN],
     ]
     frame = render_recipe_card(
         title=name,
@@ -364,32 +395,42 @@ for name, idx_label, base_tex, out_tex, base_label in WAYSTONES:
         grid=grid,
         output=(out_tex, True, False),
         output_count=1,
-        footer=f"1x Amethyst Shard + 2x Eye of Ender + 1x Lodestone + {base_label}",
+        footer=f"1x Chiseled Top + 2x {base_label} + 1x Ender Pearl + 2x Obsidian + 1x Lodestone",
     )
     ws_frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=255))
 
 ws_gif = OUT_DIR / "waystones-variants.gif"
-ws_frames[0].save(ws_gif, save_all=True, append_images=ws_frames[1:], duration=1350, loop=0, optimize=True)
+ws_frames[0].save(ws_gif, save_all=True, append_images=ws_frames[1:], duration=1200, loop=0, optimize=True)
 print("Generated", ws_gif)
 
 PLATES = [
-    ("Blackstone Warp Plate", "1 / 8", "block/polished_blackstone", True, "block/polished_blackstone", "5x Polished Blackstone"),
-    ("Stone Warp Plate", "2 / 8", "block/stone", True, "block/stone", "5x Stone"),
-    ("Gold Warp Plate", "3 / 8", "item/gold_ingot", False, "block/gold_block", "5x Gold Ingot"),
-    ("Iron Warp Plate", "4 / 8", "item/iron_ingot", False, "block/iron_block", "5x Iron Ingot"),
-    ("Oak Warp Plate", "5 / 8", "block/oak_planks", True, "block/oak_planks", "5x Oak Planks"),
-    ("Spruce Warp Plate", "6 / 8", "block/spruce_planks", True, "block/spruce_planks", "5x Spruce Planks"),
-    ("Crimson Warp Plate", "7 / 8", "block/crimson_planks", True, "block/crimson_planks", "5x Crimson Planks"),
-    ("Warped Warp Plate", "8 / 8", "block/warped_planks", True, "block/warped_planks", "5x Warped Planks"),
+    ("Stone Link Plate", "1 / 17", "block/stone"),
+    ("Blackstone Link Plate", "2 / 17", "block/polished_blackstone"),
+    ("Iron Link Plate", "3 / 17", "block/iron_block"),
+    ("Gold Link Plate", "4 / 17", "block/gold_block"),
+    ("Oak Link Plate", "5 / 17", "block/oak_planks"),
+    ("Spruce Link Plate", "6 / 17", "block/spruce_planks"),
+    ("Birch Link Plate", "7 / 17", "block/birch_planks"),
+    ("Jungle Link Plate", "8 / 17", "block/jungle_planks"),
+    ("Acacia Link Plate", "9 / 17", "block/acacia_planks"),
+    ("Dark Oak Link Plate", "10 / 17", "block/dark_oak_planks"),
+    ("Mangrove Link Plate", "11 / 17", "block/mangrove_planks"),
+    ("Cherry Link Plate", "12 / 17", "block/cherry_planks"),
+    ("Pale Oak Link Plate", "13 / 17", "block/pale_oak_planks"),
+    ("Poplar Link Plate", "14 / 17", "block/poplar_planks"),
+    ("Bamboo Link Plate", "15 / 17", "block/bamboo_planks"),
+    ("Crimson Link Plate", "16 / 17", "block/crimson_planks"),
+    ("Warped Link Plate", "17 / 17", "block/warped_planks"),
 ]
 
+REDSTONE = ("item/redstone", False, False)
 wp_frames = []
-for name, idx_label, ing_tex, ing_is_blk, plate_tex, ing_label in PLATES:
-    ing = (ing_tex, ing_is_blk, False)
+for name, idx_label, plate_tex in PLATES:
+    plate_item = (plate_tex, False, True)
     grid = [
-        [None, AMETHYST, None],
-        [ing, ENDER_PEARL, ing],
-        [ing, ing, ing],
+        [None, ENDER_PEARL, None],
+        [REDSTONE, plate_item, REDSTONE],
+        [None, None, None],
     ]
     frame = render_recipe_card(
         title=name,
@@ -398,72 +439,71 @@ for name, idx_label, ing_tex, ing_is_blk, plate_tex, ing_label in PLATES:
         grid=grid,
         output=(plate_tex, False, True),
         output_count=1,
-        footer=f"1x Amethyst Shard + 1x Ender Pearl + {ing_label}",
+        footer="1x Ender Pearl + 2x Redstone + 1x matching vanilla pressure plate",
     )
     wp_frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=255))
 
 wp_gif = OUT_DIR / "warp-plates-variants.gif"
-wp_frames[0].save(wp_gif, save_all=True, append_images=wp_frames[1:], duration=1350, loop=0, optimize=True)
+wp_frames[0].save(wp_gif, save_all=True, append_images=wp_frames[1:], duration=1200, loop=0, optimize=True)
 print("Generated", wp_gif)
 
-DIAMOND = ("item/diamond", False, False)
-GOLD_NUGGET = ("item/gold_nugget", False, False)
-PAPER = ("item/paper", False, False)
+GOLD_INGOT = ("item/gold_ingot", False, False)
+COPPER_INGOT = ("item/copper_ingot", False, False)
 COMPASS = ("item/compass_16", False, False)
 LAPIS = ("item/lapis_lazuli", False, False)
 
 cards = [
     render_recipe_card(
-        title="Warp Stone",
+        title="Lodestar",
         subtitle="Shaped  •  Reusable (Cooldown)",
         badge_text="Misc Tab",
         grid=[
-            [None, AMETHYST, None],
-            [AMETHYST, ENDER_EYE, AMETHYST],
-            [None, DIAMOND, None],
+            [GOLD_INGOT, ENDER_EYE, GOLD_INGOT],
+            [AMETHYST, COMPASS, AMETHYST],
+            [GOLD_INGOT, OBSIDIAN, GOLD_INGOT],
         ],
-        output=AMETHYST,
+        output=COMPASS,
         output_count=1,
-        footer="Right-click anywhere to open your Waystones",
+        footer="Right-click anywhere to open your Obelisks",
     ),
     render_recipe_card(
-        title="Warp Scroll (x3)",
+        title="Gilded Eye",
         subtitle="Shaped  •  Single-Use (0 XP)",
         badge_text="Scrolls",
         grid=[
-            [GOLD_NUGGET, AMETHYST, GOLD_NUGGET],
-            [PAPER, PAPER, PAPER],
-            [None, ENDER_PEARL, None],
+            [LAPIS, GOLD_INGOT, LAPIS],
+            [GOLD_INGOT, ENDER_EYE, GOLD_INGOT],
+            [LAPIS, GOLD_INGOT, LAPIS],
         ],
-        output=PAPER,
-        output_count=3,
-        footer="Opens Waystones anywhere with zero XP cost",
+        output=ENDER_EYE,
+        output_count=1,
+        footer="Opens Obelisks anywhere with zero XP cost",
     ),
     render_recipe_card(
-        title="Return Scroll (x3)",
-        subtitle="Shapeless  •  Single-Use (0 XP)",
+        title="Recall Shard (x2)",
+        subtitle="Shaped  •  Single-Use (0 XP)",
         badge_text="Scrolls",
         grid=[
-            [PAPER, PAPER, PAPER],
-            [ENDER_PEARL, COMPASS, None],
-            [None, None, None],
+            [None, AMETHYST, None],
+            [AMETHYST, ENDER_PEARL, AMETHYST],
+            [None, AMETHYST, None],
         ],
-        output=PAPER,
-        output_count=3,
-        footer="Returns directly to your last used Waystone",
+        output=AMETHYST,
+        output_count=2,
+        footer="Returns directly to your last used Obelisk",
     ),
     render_recipe_card(
-        title="Bound Scroll (x3)",
-        subtitle="Shapeless  •  Single-Use (0 XP)",
+        title="Bound Pearl (x2)",
+        subtitle="Shaped  •  Single-Use (0 XP)",
         badge_text="Scrolls",
         grid=[
-            [PAPER, PAPER, PAPER],
-            [ENDER_PEARL, AMETHYST, LAPIS],
-            [None, None, None],
+            [None, COPPER_INGOT, None],
+            [COPPER_INGOT, ENDER_PEARL, COPPER_INGOT],
+            [None, COPPER_INGOT, None],
         ],
-        output=PAPER,
-        output_count=3,
-        footer="Sneak + right-click a Waystone to bind target",
+        output=ENDER_PEARL,
+        output_count=2,
+        footer="Sneak + right-click an Obelisk to bind target",
     ),
 ]
 

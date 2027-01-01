@@ -76,8 +76,9 @@ impl Plugin for StonyWaystonesPlugin {
             name: "stonywaystones".to_owned(),
             version: stonywaystones_core::VERSION.to_owned(),
             authors: vec!["ChaoniusMC".to_owned()],
-            description: "Clean-room craftable Waystones, Warp Stones, Scrolls, and Warp Plates for PumpkinMC"
-                .to_owned(),
+            description:
+                "Clean-room craftable Obelisks, Lodestar, Gilded Eye, Recall Shard, Bound Pearl, and Link Plates for PumpkinMC"
+                    .to_owned(),
             dependencies: Vec::new(),
             permissions: vec!["fs.read.data".to_owned(), "fs.write.data".to_owned()],
         }
@@ -285,37 +286,37 @@ fn register_permissions(
     let perms = [
         (
             USE_PERM,
-            "Use physical Waystones, Warp Stones, Scrolls, Warp Plates, and personal /sws commands",
+            "Use physical Obelisks, Lodestar, Gilded Eye, Recall Shard, Bound Pearl, Link Plates, and personal /sws commands",
             PermissionDefault::Allow,
             Vec::new(),
         ),
         (
             PLACE_PERM,
-            "Place craftable Waystones and Warp Plates",
+            "Place craftable Obelisks and Link Plates",
             PermissionDefault::Allow,
             Vec::new(),
         ),
         (
             EDIT_VISIBILITY_PERM,
-            "Change an owned Waystone's visibility (Discoverable <-> Private)",
+            "Change an owned Obelisk's visibility (Discoverable <-> Private)",
             policy_default(policy.allow_edit_visibility),
             Vec::new(),
         ),
         (
             EDIT_PROTECTION_PERM,
-            "Toggle break and explosion protection on owned Waystones",
+            "Toggle break and explosion protection on owned Obelisks",
             policy_default(policy.allow_edit_protection),
             Vec::new(),
         ),
         (
             EDIT_SHARE_PERM,
-            "Manage the private share list on owned Waystones",
+            "Manage the private share list on owned Obelisks",
             policy_default(policy.allow_edit_share),
             Vec::new(),
         ),
         (
             VISIBILITY_PUBLIC_PERM,
-            "Set a Waystone to Public (global visibility)",
+            "Set an Obelisk to Public (global visibility)",
             policy_default(policy.allow_public_visibility),
             Vec::new(),
         ),
@@ -327,7 +328,7 @@ fn register_permissions(
         ),
         (
             COMMAND_MENU_PERM,
-            "Open the Waystones GUI anywhere via /sws menu",
+            "Open the Obelisks GUI anywhere via /sws menu",
             policy_default(policy.allow_command_menu),
             Vec::new(),
         ),
@@ -357,13 +358,13 @@ fn register_permissions(
         ),
         (
             BYPASS_LIMIT_PERM,
-            "Bypass per-player and server-wide Waystone placement limits",
+            "Bypass per-player and server-wide Obelisk placement limits",
             PermissionDefault::Op(PermissionLevel::Two),
             Vec::new(),
         ),
         (
             MANAGE_PERM,
-            "Manage any Waystone or Warp Plate regardless of ownership or protection",
+            "Manage any Obelisk or Link Plate regardless of ownership or protection",
             PermissionDefault::Op(PermissionLevel::Three),
             vec![
                 PermissionChild {

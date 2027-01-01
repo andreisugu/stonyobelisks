@@ -20,7 +20,7 @@ pub struct PlaceCheck {
     pub name: Option<String>,
     /// Architectural variant.
     pub variant: WaystoneVariant,
-    /// Base block position and arrival yaw.
+    /// Base block position and placement yaw.
     pub pos: DimensionPos,
     /// GUI icon item key (e.g. from the pedestal block underneath, or variant default).
     pub icon_item: Option<String>,
@@ -312,7 +312,7 @@ impl WaystoneService {
     pub fn place_waystone(&mut self, req: PlaceCheck) -> Result<Waystone> {
         if !req.is_manager && self.is_dimension_blacklisted(&req.pos.coord.world) {
             return Err(Error::PlacementDenied(format!(
-                "waystones cannot be placed in dimension '{}'",
+                "obelisks cannot be placed in dimension '{}'",
                 req.pos.coord.world
             )));
         }
@@ -323,7 +323,7 @@ impl WaystoneService {
             && self.snapshot.waystones.len() >= self.config.limits.max_server_total
         {
             return Err(Error::PlacementDenied(format!(
-                "server waystone limit ({}) has been reached",
+                "server obelisk limit ({}) has been reached",
                 self.config.limits.max_server_total
             )));
         }
@@ -341,7 +341,7 @@ impl WaystoneService {
                 .count();
             if owned >= self.config.limits.max_per_player {
                 return Err(Error::PlacementDenied(format!(
-                    "you have reached your waystone limit ({}/{})",
+                    "you have reached your obelisk limit ({}/{})",
                     owned, self.config.limits.max_per_player
                 )));
             }
@@ -355,7 +355,7 @@ impl WaystoneService {
             || self.warp_plate_at(&top).is_some()
         {
             return Err(Error::PlacementDenied(
-                "another waystone or warp plate already occupies this space".to_owned(),
+                "another obelisk or link plate already occupies this space".to_owned(),
             ));
         }
 
@@ -366,7 +366,7 @@ impl WaystoneService {
                     && dist < min_dist
                 {
                     return Err(Error::PlacementDenied(format!(
-                        "too close to waystone '{}' ({} blocks away; minimum is {})",
+                        "too close to obelisk '{}' ({} blocks away; minimum is {})",
                         existing.name,
                         dist.round() as u32,
                         self.config.limits.min_distance_blocks
@@ -632,7 +632,7 @@ impl WaystoneService {
             req.bypass.manager,
         ) {
             return Err(Error::TravelDenied(
-                "you do not have access to that waystone".to_owned(),
+                "you do not have access to that obelisk".to_owned(),
             ));
         }
 
@@ -689,7 +689,7 @@ impl WaystoneService {
             if elapsed < self.config.travel.cooldown_seconds {
                 let remaining = self.config.travel.cooldown_seconds - elapsed;
                 return Err(Error::TravelDenied(format!(
-                    "waystone travel is on cooldown ({remaining}s remaining)"
+                    "obelisk travel is on cooldown ({remaining}s remaining)"
                 )));
             }
         }
@@ -796,7 +796,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can rename it".to_owned(),
+                "only the obelisk owner or a manager can rename it".to_owned(),
             ));
         }
         let clean = sanitize_name(new_name)?;
@@ -833,7 +833,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can change visibility".to_owned(),
+                "only the obelisk owner or a manager can change visibility".to_owned(),
             ));
         }
         let ws = self
@@ -875,7 +875,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can change its icon".to_owned(),
+                "only the obelisk owner or a manager can change its icon".to_owned(),
             ));
         }
         let ws = self
@@ -906,7 +906,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can change protection".to_owned(),
+                "only the obelisk owner or a manager can change protection".to_owned(),
             ));
         }
         let ws = self
@@ -937,7 +937,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can toggle its hologram".to_owned(),
+                "only the obelisk owner or a manager can toggle its hologram".to_owned(),
             ));
         }
         let ws = self
@@ -968,7 +968,7 @@ impl WaystoneService {
             && !self.can_edit_plate(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the warp plate owner or a manager can toggle its hologram".to_owned(),
+                "only the link plate owner or a manager can toggle its hologram".to_owned(),
             ));
         }
         let plate = self
@@ -1000,7 +1000,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can manage sharing".to_owned(),
+                "only the obelisk owner or a manager can manage sharing".to_owned(),
             ));
         }
         let max_shared = self.config.limits.max_shared_per_waystone;
@@ -1018,7 +1018,7 @@ impl WaystoneService {
         }
         if !is_manager && max_shared > 0 && ws.shared_with.len() >= max_shared {
             return Err(Error::AccessDenied(format!(
-                "this waystone has reached the shared-player limit ({max_shared})"
+                "this obelisk has reached the shared-player limit ({max_shared})"
             )));
         }
         ws.shared_with.push(clean);
@@ -1044,7 +1044,7 @@ impl WaystoneService {
             && !self.can_edit(current, actor, is_manager)
         {
             return Err(Error::AccessDenied(
-                "only the waystone owner or a manager can manage sharing".to_owned(),
+                "only the obelisk owner or a manager can manage sharing".to_owned(),
             ));
         }
         let ws = self
@@ -1102,9 +1102,9 @@ impl WaystoneService {
             };
             if !allowed {
                 let msg = if allow_unprotected_non_owner {
-                    "this waystone is protected; only its owner or a manager can remove it"
+                    "this obelisk is protected; only its owner or a manager can remove it"
                 } else {
-                    "only the waystone owner or a manager can remove it"
+                    "only the obelisk owner or a manager can remove it"
                 };
                 return Err(Error::AccessDenied(msg.to_owned()));
             }
@@ -1271,7 +1271,7 @@ impl WaystoneService {
     ) -> Result<WarpPlate> {
         if self.waystone_at(&pos.coord).is_some() || self.warp_plate_at(&pos.coord).is_some() {
             return Err(Error::PlacementDenied(
-                "another waystone or warp plate already occupies this block".to_owned(),
+                "another obelisk or link plate already occupies this block".to_owned(),
             ));
         }
         if !is_manager
@@ -1287,14 +1287,14 @@ impl WaystoneService {
                 .count();
             if owned >= self.config.limits.max_warp_plates_per_player {
                 return Err(Error::PlacementDenied(format!(
-                    "you have reached your warp plate limit ({owned}/{})",
+                    "you have reached your link plate limit ({owned}/{})",
                     self.config.limits.max_warp_plates_per_player
                 )));
             }
         }
         let clean_name = match name {
             Some(raw) if !raw.trim().is_empty() => sanitize_name(&raw)?,
-            _ => format!("Warp Plate #{}", self.snapshot.warp_plates.len() + 1),
+            _ => format!("Link Plate #{}", self.snapshot.warp_plates.len() + 1),
         };
         let id = Uuid::new_v4();
         let plate = WarpPlate {
@@ -1336,7 +1336,7 @@ impl WaystoneService {
             && plate.owner_uuid != Some(actor)
         {
             return Err(Error::AccessDenied(
-                "only the warp plate owner or a manager can link it".to_owned(),
+                "only the link plate owner or a manager can link it".to_owned(),
             ));
         }
         plate.target_waystone = Some(target_waystone);
@@ -1363,7 +1363,7 @@ impl WaystoneService {
             && plate.owner_uuid != Some(actor)
         {
             return Err(Error::AccessDenied(
-                "this warp plate is protected; only its owner or a manager can remove it"
+                "this link plate is protected; only its owner or a manager can remove it"
                     .to_owned(),
             ));
         }
@@ -1396,7 +1396,7 @@ impl WaystoneService {
 
     fn generate_unique_name(&mut self, owner_name: &str) -> String {
         let prefix = if owner_name.trim().is_empty() || owner_name.eq_ignore_ascii_case("console") {
-            "Waystone"
+            "Obelisk"
         } else {
             owner_name.trim()
         };
@@ -1407,7 +1407,7 @@ impl WaystoneService {
                 return candidate;
             }
         }
-        format!("Waystone {}", Uuid::new_v4().simple())
+        format!("Obelisk {}", Uuid::new_v4().simple())
     }
 
     fn commit(&mut self) -> Result<()> {
@@ -1431,7 +1431,7 @@ mod tests {
     fn place_req(name: Option<&str>, x: i32, owner: Uuid, owner_name: &str) -> PlaceCheck {
         PlaceCheck {
             name: name.map(ToOwned::to_owned),
-            variant: WaystoneVariant::Andesite,
+            variant: WaystoneVariant::StoneBrick,
             pos: DimensionPos::new("minecraft:overworld", x, 64, 0, 0.0),
             icon_item: Some("minecraft:emerald_block".to_owned()),
             owner_uuid: Some(owner),
@@ -1739,7 +1739,7 @@ mod tests {
                 1_001,
             )
             .expect_err("over plate limit");
-        assert!(err.to_string().contains("warp plate limit (1/1)"));
+        assert!(err.to_string().contains("link plate limit (1/1)"));
         // Manager / bypass_limit overrides cap
         assert!(
             svc.place_warp_plate(

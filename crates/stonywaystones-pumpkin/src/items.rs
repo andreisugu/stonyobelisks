@@ -1,12 +1,10 @@
-//! Craftable Waystone monuments, Warp Stones, Scrolls, Warp Plates, PDC tags, and recipes.
+//! Craftable Obelisk monuments, Lodestar/Gilded Eye/Recall Shard/Bound Pearl, Link Plates, PDC tags, and recipes.
 
 use pumpkin_plugin_api::TextComponent;
 use pumpkin_plugin_api::common::{NbtTag, NbtTree};
 use pumpkin_plugin_api::item_stack::ItemStack;
 use pumpkin_plugin_api::persistent_data::string_tree;
-use pumpkin_plugin_api::recipe::{
-    Ingredient, RecipeCategory, RecipeManager, ShapedRecipeBuilder, ShapelessRecipeBuilder,
-};
+use pumpkin_plugin_api::recipe::{Ingredient, RecipeCategory, RecipeManager, ShapedRecipeBuilder};
 use stonywaystones_core::config::RecipesConfig;
 use stonywaystones_core::{TravelItemKind, WarpPlateVariant, WaystoneVariant};
 use tracing::{info, warn};
@@ -18,9 +16,9 @@ pub const PDC_NAMESPACE: &str = "stonywaystones";
 pub const PDC_KEY_KIND: &str = "kind";
 /// PDC key storing the `WaystoneVariant` key for waystone items.
 pub const PDC_KEY_VARIANT: &str = "variant";
-/// PDC key storing the target Waystone UUID for Bound Scrolls.
+/// PDC key storing the target Waystone UUID for Bound Pearls.
 pub const PDC_KEY_BOUND_ID: &str = "bound_id";
-/// PDC key storing the cached target Waystone name for Bound Scrolls.
+/// PDC key storing the cached target Waystone name for Bound Pearls.
 pub const PDC_KEY_BOUND_NAME: &str = "bound_name";
 
 /// Parsed custom StonyWaystones metadata extracted from an `ItemStack`.
@@ -57,7 +55,7 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             item.set_custom_name(Some(legacy(&format!("&b{}", variant.display_name()))))
                 .await;
             item.set_lore(vec![
-                legacy("&7Place on any block to build a 2-block Waystone."),
+                legacy("&7Place on any block to build a 2-block Obelisk."),
                 legacy("&7Tip: Rename in an Anvil before placing to set its name."),
                 legacy("&8StonyWaystones"),
             ])
@@ -78,10 +76,10 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             item
         }
         TravelItemKind::WarpStone => {
-            let item = ItemStack::new("minecraft:amethyst_shard", count);
-            item.set_custom_name(Some(legacy("&dWarp Stone"))).await;
+            let item = ItemStack::new("minecraft:compass", count);
+            item.set_custom_name(Some(legacy("&dLodestar"))).await;
             item.set_lore(vec![
-                legacy("&7Right-click anywhere to open your Waystones."),
+                legacy("&7Right-click anywhere to open your Obelisks."),
                 legacy("&7Reusable — recharges on a cooldown after warping."),
                 legacy("&8StonyWaystones"),
             ])
@@ -96,10 +94,10 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             item
         }
         TravelItemKind::WarpScroll => {
-            let item = ItemStack::new("minecraft:paper", count);
-            item.set_custom_name(Some(legacy("&eWarp Scroll"))).await;
+            let item = ItemStack::new("minecraft:ender_eye", count);
+            item.set_custom_name(Some(legacy("&eGilded Eye"))).await;
             item.set_lore(vec![
-                legacy("&7Right-click to warp to any Waystone at zero XP cost."),
+                legacy("&7Right-click to warp to any Obelisk at zero XP cost."),
                 legacy("&7Consumed upon teleportation."),
                 legacy("&8StonyWaystones"),
             ])
@@ -114,10 +112,10 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             item
         }
         TravelItemKind::ReturnScroll => {
-            let item = ItemStack::new("minecraft:paper", count);
-            item.set_custom_name(Some(legacy("&aReturn Scroll"))).await;
+            let item = ItemStack::new("minecraft:amethyst_shard", count);
+            item.set_custom_name(Some(legacy("&aRecall Shard"))).await;
             item.set_lore(vec![
-                legacy("&7Right-click to warp directly back to your last Waystone."),
+                legacy("&7Right-click to warp directly back to your last used Obelisk."),
                 legacy("&7Zero XP cost — consumed on use."),
                 legacy("&8StonyWaystones"),
             ])
@@ -132,11 +130,11 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
             item
         }
         TravelItemKind::BoundScroll => {
-            let item = ItemStack::new("minecraft:paper", count);
-            item.set_custom_name(Some(legacy("&bBound Scroll &7(Unbound)")))
+            let item = ItemStack::new("minecraft:ender_pearl", count);
+            item.set_custom_name(Some(legacy("&bBound Pearl &7(Unbound)")))
                 .await;
             item.set_lore(vec![
-                legacy("&7Sneak + right-click a Waystone to bind this scroll."),
+                legacy("&7Sneak + right-click an Obelisk to bind this pearl."),
                 legacy("&7Right-click anywhere once bound to warp there."),
                 legacy("&8StonyWaystones"),
             ])
@@ -156,7 +154,7 @@ pub async fn build_item(kind: TravelItemKind, count: u8) -> ItemStack {
                 .await;
             item.set_lore(vec![
                 legacy("&7Place on the ground, then sneak + right-click to link"),
-                legacy("&7it to any Waystone. Step on it to warp automatically!"),
+                legacy("&7it to any Obelisk. Step on it to warp automatically!"),
                 legacy("&8StonyWaystones"),
             ])
             .await;
@@ -185,7 +183,7 @@ pub async fn build_named_waystone_drop(variant: WaystoneVariant, name: &str) -> 
     item
 }
 
-/// Binds a `BoundScroll` item in place to a destination Waystone.
+/// Binds a `Bound Pearl` item in place to a destination Obelisk.
 pub async fn bind_scroll_item(item: &ItemStack, target_id: Uuid, target_name: &str) {
     item.set_custom_data(
         PDC_NAMESPACE.to_owned(),
@@ -199,7 +197,7 @@ pub async fn bind_scroll_item(item: &ItemStack, target_id: Uuid, target_name: &s
         string_tree(target_name),
     )
     .await;
-    item.set_custom_name(Some(legacy(&format!("&bBound Scroll &7({target_name})"))))
+    item.set_custom_name(Some(legacy(&format!("&bBound Pearl &7({target_name})"))))
         .await;
     item.set_lore(vec![
         legacy(&format!("&7Bound to: &f{target_name}")),
@@ -267,6 +265,7 @@ pub async fn identify_item(item: &ItemStack) -> Option<IdentifiedItem> {
         }
         if let TravelItemKind::WarpPlate(v) = kind
             && (plain.eq_ignore_ascii_case(v.display_name())
+                || plain.eq_ignore_ascii_case("Link Plate")
                 || plain.eq_ignore_ascii_case("Warp Plate"))
         {
             return None;
@@ -291,17 +290,18 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             let output = build_item(TravelItemKind::Waystone(variant), 1).await;
             let recipe_id = format!("stonywaystones:waystone_{}", variant.key());
             let builder = ShapedRecipeBuilder::new(&recipe_id, output)
-                .shape([" A ", "ELE", "BBB"])
-                .key('A', Ingredient::item("minecraft:amethyst_shard"))
-                .key('E', Ingredient::item("minecraft:ender_eye"))
+                .shape([" T ", "BPB", "OLO"])
+                .key('T', Ingredient::item(variant.item_material()))
+                .key('B', Ingredient::item(variant.base_block()))
+                .key('P', Ingredient::item("minecraft:ender_pearl"))
+                .key('O', Ingredient::item("minecraft:obsidian"))
                 .key('L', Ingredient::item("minecraft:lodestone"))
-                .key('B', Ingredient::item(variant.craft_ingredient()))
                 .category(RecipeCategory::Building)
                 .group("stonywaystones:waystones")
                 .show_notification(true);
             match recipes.register_shaped_recipe(builder).await {
                 Ok(()) => registered += 1,
-                Err(err) => warn!(%recipe_id, ?err, "failed to register waystone recipe"),
+                Err(err) => warn!(%recipe_id, ?err, "failed to register obelisk recipe"),
             }
         }
     }
@@ -309,57 +309,59 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
     if cfg.enable_warp_stone {
         let output = build_item(TravelItemKind::WarpStone, 1).await;
         let builder = ShapedRecipeBuilder::new("stonywaystones:warp_stone", output)
-            .shape([" A ", "AEA", " D "])
-            .key('A', Ingredient::item("minecraft:amethyst_shard"))
+            .shape(["GEG", "ACA", "GOG"])
+            .key('G', Ingredient::item("minecraft:gold_ingot"))
             .key('E', Ingredient::item("minecraft:ender_eye"))
-            .key('D', Ingredient::item("minecraft:diamond"))
+            .key('A', Ingredient::item("minecraft:amethyst_shard"))
+            .key('C', Ingredient::item("minecraft:compass"))
+            .key('O', Ingredient::item("minecraft:obsidian"))
             .category(RecipeCategory::Misc)
             .show_notification(true);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
-            Err(err) => warn!(?err, "failed to register warp_stone recipe"),
+            Err(err) => warn!(?err, "failed to register lodestar recipe"),
         }
     }
 
     if cfg.enable_scrolls {
-        let warp_scroll = build_item(TravelItemKind::WarpScroll, 3).await;
-        let builder = ShapedRecipeBuilder::new("stonywaystones:warp_scroll", warp_scroll)
-            .shape(["GAG", "PPP", " E "])
-            .key('G', Ingredient::item("minecraft:gold_nugget"))
-            .key('A', Ingredient::item("minecraft:amethyst_shard"))
-            .key('P', Ingredient::item("minecraft:paper"))
-            .key('E', Ingredient::item("minecraft:ender_pearl"))
+        let gilded_eye = build_item(TravelItemKind::WarpScroll, 1).await;
+        let builder = ShapedRecipeBuilder::new("stonywaystones:warp_scroll", gilded_eye)
+            .shape(["LGL", "GEG", "LGL"])
+            .key('L', Ingredient::item("minecraft:lapis_lazuli"))
+            .key('G', Ingredient::item("minecraft:gold_ingot"))
+            .key('E', Ingredient::item("minecraft:ender_eye"))
             .category(RecipeCategory::Misc)
             .group("stonywaystones:scrolls")
             .show_notification(true);
         match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
-            Err(err) => warn!(?err, "failed to register warp_scroll recipe"),
+            Err(err) => warn!(?err, "failed to register gilded eye recipe"),
         }
 
-        let return_scroll = build_item(TravelItemKind::ReturnScroll, 3).await;
-        let builder = ShapelessRecipeBuilder::new("stonywaystones:return_scroll", return_scroll)
-            .ingredient_count(Ingredient::item("minecraft:paper"), 3)
-            .ingredient(Ingredient::item("minecraft:ender_pearl"))
-            .ingredient(Ingredient::item("minecraft:compass"))
+        let recall_shard = build_item(TravelItemKind::ReturnScroll, 2).await;
+        let builder = ShapedRecipeBuilder::new("stonywaystones:return_scroll", recall_shard)
+            .shape([" A ", "APA", " A "])
+            .key('A', Ingredient::item("minecraft:amethyst_shard"))
+            .key('P', Ingredient::item("minecraft:ender_pearl"))
             .category(RecipeCategory::Misc)
-            .group("stonywaystones:scrolls");
-        match recipes.register_shapeless_recipe(builder).await {
+            .group("stonywaystones:scrolls")
+            .show_notification(true);
+        match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
-            Err(err) => warn!(?err, "failed to register return_scroll recipe"),
+            Err(err) => warn!(?err, "failed to register recall shard recipe"),
         }
 
-        let bound_scroll = build_item(TravelItemKind::BoundScroll, 3).await;
-        let builder = ShapelessRecipeBuilder::new("stonywaystones:bound_scroll", bound_scroll)
-            .ingredient_count(Ingredient::item("minecraft:paper"), 3)
-            .ingredient(Ingredient::item("minecraft:ender_pearl"))
-            .ingredient(Ingredient::item("minecraft:amethyst_shard"))
-            .ingredient(Ingredient::item("minecraft:lapis_lazuli"))
+        let bound_pearl = build_item(TravelItemKind::BoundScroll, 2).await;
+        let builder = ShapedRecipeBuilder::new("stonywaystones:bound_scroll", bound_pearl)
+            .shape([" C ", "CPC", " C "])
+            .key('C', Ingredient::item("minecraft:copper_ingot"))
+            .key('P', Ingredient::item("minecraft:ender_pearl"))
             .category(RecipeCategory::Misc)
-            .group("stonywaystones:scrolls");
-        match recipes.register_shapeless_recipe(builder).await {
+            .group("stonywaystones:scrolls")
+            .show_notification(true);
+        match recipes.register_shaped_recipe(builder).await {
             Ok(()) => registered += 1,
-            Err(err) => warn!(?err, "failed to register bound_scroll recipe"),
+            Err(err) => warn!(?err, "failed to register bound pearl recipe"),
         }
     }
 
@@ -368,16 +370,16 @@ pub async fn register_recipes(recipes: &RecipeManager, cfg: &RecipesConfig) {
             let plate = build_item(TravelItemKind::WarpPlate(variant), 1).await;
             let recipe_id = format!("stonywaystones:warp_plate_{}", variant.key());
             let builder = ShapedRecipeBuilder::new(&recipe_id, plate)
-                .shape([" A ", "BEB", "BBB"])
-                .key('A', Ingredient::item("minecraft:amethyst_shard"))
+                .shape([" E ", "RPR"])
                 .key('E', Ingredient::item("minecraft:ender_pearl"))
-                .key('B', Ingredient::item(variant.craft_ingredient()))
+                .key('R', Ingredient::item("minecraft:redstone"))
+                .key('P', Ingredient::item(variant.item_material()))
                 .category(RecipeCategory::Redstone)
                 .group("stonywaystones:warp_plates")
                 .show_notification(true);
             match recipes.register_shaped_recipe(builder).await {
                 Ok(()) => registered += 1,
-                Err(err) => warn!(%recipe_id, ?err, "failed to register warp_plate recipe"),
+                Err(err) => warn!(%recipe_id, ?err, "failed to register link plate recipe"),
             }
         }
     }

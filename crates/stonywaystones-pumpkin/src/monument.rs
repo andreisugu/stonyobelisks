@@ -283,19 +283,14 @@ pub async fn ensure_landing_chunks_loaded(world: &World, ws: &Waystone) {
 }
 
 /// Finds a safe standing landing position adjacent to (or directly atop) a destination Waystone.
+///
+/// The preferred side is the one the placer stood on: opposite their look direction recorded in
+/// `ws.pos.yaw`, so looking north lands on the south side and looking south lands on the north
+/// side. Adjacent offsets fan out from there when the preferred spot is blocked.
 #[must_use]
 pub fn safe_landing_position(world: &World, ws: &Waystone) -> Position {
     let base = &ws.pos.coord;
-    let offsets = [
-        (0, 1),
-        (1, 0),
-        (0, -1),
-        (-1, 0),
-        (1, 1),
-        (1, -1),
-        (-1, 1),
-        (-1, -1),
-    ];
+    let offsets = stonywaystones_core::landing_offsets_for_yaw(ws.pos.yaw);
     for (dx, dz) in offsets {
         let feet = BlockPos {
             x: base.x + dx,
