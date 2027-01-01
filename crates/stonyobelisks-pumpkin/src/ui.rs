@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pumpkin_plugin_api::TextComponent;
 use pumpkin_plugin_api::common::{BlockPos, ClickType};
-use pumpkin_plugin_api::forms::{CustomFormBuilder, FormResponse, SimpleFormBuilder};
+use pumpkin_plugin_api::forms::{CustomFormBuilder, FormResponse, SimpleFormBuilder, path_image};
 use pumpkin_plugin_api::gui::Gui;
 use pumpkin_plugin_api::item_stack::ItemStack;
 use pumpkin_plugin_api::player::Player;
@@ -447,114 +447,141 @@ async fn open_bedrock_recipes_page(runtime: &Arc<Runtime>, player: &Player, page
     };
     let player_uuid = Runtime::uuid_of(player);
 
-    let (title, content, buttons): (String, String, Vec<String>) = match page {
-        RecipePage::Categories => (
-            "StonyObelisks Recipes".to_owned(),
-            "Pick a category to browse its recipes:".to_owned(),
-            vec![
-                "Obelisks (20 Variants)".to_owned(),
-                "Link Plates (17 Variants)".to_owned(),
-                "Lodestar (Reusable)".to_owned(),
+    let (title, content, buttons): (String, String, Vec<(String, Option<&'static str>)>) =
+        match page {
+            RecipePage::Categories => (
+                "StonyObelisks Recipes".to_owned(),
+                "Pick a category to browse its recipes:".to_owned(),
+                vec![
+                    (
+                        "Obelisks (20 Variants)".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:chiseled_stone_bricks"),
+                    ),
+                    (
+                        "Link Plates (17 Variants)".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:stone_pressure_plate"),
+                    ),
+                    (
+                        "Lodestar (Reusable)".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:compass"),
+                    ),
+                    (
+                        "Gilded Eye".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:ender_eye"),
+                    ),
+                    (
+                        "Recall Shard (x2)".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:amethyst_shard"),
+                    ),
+                    (
+                        "Bound Pearl (x2)".to_owned(),
+                        crate::bedrock_icons::icon_path("minecraft:ender_pearl"),
+                    ),
+                ],
+            ),
+            RecipePage::ObeliskVariants => {
+                let mut buttons: Vec<(String, Option<&'static str>)> = ObeliskVariant::ALL
+                    .iter()
+                    .map(|v| {
+                        (
+                            format!(
+                                "{}\nBase: {} | Cap: {}",
+                                v.display_name(),
+                                pretty_item(v.base_block()),
+                                pretty_item(v.top_block())
+                            ),
+                            crate::bedrock_icons::icon_path(v.top_block()),
+                        )
+                    })
+                    .collect();
+                buttons.push((BACK_TO_CATEGORIES.to_owned(), None));
+                (
+                    "Obelisk Recipes (20 Variants)".to_owned(),
+                    "Pick a variant to see its full recipe:".to_owned(),
+                    buttons,
+                )
+            }
+            RecipePage::PlateVariants => {
+                let mut buttons: Vec<(String, Option<&'static str>)> = LinkPlateVariant::ALL
+                    .iter()
+                    .map(|v| {
+                        (
+                            format!("{}\nPlate: {}", v.display_name(), pretty_item(v.block_id())),
+                            crate::bedrock_icons::icon_path(v.block_id()),
+                        )
+                    })
+                    .collect();
+                buttons.push((BACK_TO_CATEGORIES.to_owned(), None));
+                (
+                    "Link Plate Recipes (17 Variants)".to_owned(),
+                    "Pick a variant to see its full recipe:".to_owned(),
+                    buttons,
+                )
+            }
+            RecipePage::ObeliskDetail(idx) => {
+                let v = ObeliskVariant::ALL[idx % ObeliskVariant::ALL.len()];
+                let content = format!(
+                    "Recipe (Crafting Table):\n{}\n\nBuild: place the Obelisk item on the ground.\nBase block: {}\nCap block (item icon): {}",
+                    recipe_grid_text(&obelisk_grid(v), 1),
+                    pretty_item(v.base_block()),
+                    pretty_item(v.top_block())
+                );
+                (
+                    v.display_name().to_owned(),
+                    content,
+                    vec![(BACK_TO_VARIANTS.to_owned(), None)],
+                )
+            }
+            RecipePage::PlateDetail(idx) => {
+                let v = LinkPlateVariant::ALL[idx % LinkPlateVariant::ALL.len()];
+                let content = format!(
+                    "Recipe (Crafting Table):\n{}\n\nUse: place the Link Plate item on the ground, then link it to an Obelisk. Step on the plate to teleport.",
+                    recipe_grid_text(&plate_grid(v), 1)
+                );
+                (
+                    v.display_name().to_owned(),
+                    content,
+                    vec![(BACK_TO_VARIANTS.to_owned(), None)],
+                )
+            }
+            RecipePage::LodestarDetail => (
+                "Lodestar".to_owned(),
+                format!(
+                    "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu from anywhere. Reusable; has a cooldown.",
+                    recipe_grid_text(&LODESTAR_GRID, 1)
+                ),
+                vec![(BACK_TO_CATEGORIES.to_owned(), None)],
+            ),
+            RecipePage::GildedEyeDetail => (
                 "Gilded Eye".to_owned(),
+                format!(
+                    "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu; the eye is consumed on use.",
+                    recipe_grid_text(&GILDED_EYE_GRID, 1)
+                ),
+                vec![(BACK_TO_CATEGORIES.to_owned(), None)],
+            ),
+            RecipePage::RecallShardDetail => (
                 "Recall Shard (x2)".to_owned(),
+                format!(
+                    "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to return to your last Obelisk. Consumed on use.",
+                    recipe_grid_text(&RECALL_SHARD_GRID, 2)
+                ),
+                vec![(BACK_TO_CATEGORIES.to_owned(), None)],
+            ),
+            RecipePage::BoundPearlDetail => (
                 "Bound Pearl (x2)".to_owned(),
-            ],
-        ),
-        RecipePage::ObeliskVariants => {
-            let mut buttons: Vec<String> = ObeliskVariant::ALL
-                .iter()
-                .map(|v| {
-                    format!(
-                        "{}\nBase: {} | Cap: {}",
-                        v.display_name(),
-                        pretty_item(v.base_block()),
-                        pretty_item(v.top_block())
-                    )
-                })
-                .collect();
-            buttons.push(BACK_TO_CATEGORIES.to_owned());
-            (
-                "Obelisk Recipes (20 Variants)".to_owned(),
-                "Pick a variant to see its full recipe:".to_owned(),
-                buttons,
-            )
-        }
-        RecipePage::PlateVariants => {
-            let mut buttons: Vec<String> = LinkPlateVariant::ALL
-                .iter()
-                .map(|v| format!("{}\nPlate: {}", v.display_name(), pretty_item(v.block_id())))
-                .collect();
-            buttons.push(BACK_TO_CATEGORIES.to_owned());
-            (
-                "Link Plate Recipes (17 Variants)".to_owned(),
-                "Pick a variant to see its full recipe:".to_owned(),
-                buttons,
-            )
-        }
-        RecipePage::ObeliskDetail(idx) => {
-            let v = ObeliskVariant::ALL[idx % ObeliskVariant::ALL.len()];
-            let content = format!(
-                "Recipe (Crafting Table):\n{}\n\nBuild: place the Obelisk item on the ground.\nBase block: {}\nCap block (item icon): {}",
-                recipe_grid_text(&obelisk_grid(v), 1),
-                pretty_item(v.base_block()),
-                pretty_item(v.top_block())
-            );
-            (
-                v.display_name().to_owned(),
-                content,
-                vec![BACK_TO_VARIANTS.to_owned()],
-            )
-        }
-        RecipePage::PlateDetail(idx) => {
-            let v = LinkPlateVariant::ALL[idx % LinkPlateVariant::ALL.len()];
-            let content = format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: place the Link Plate item on the ground, then link it to an Obelisk. Step on the plate to teleport.",
-                recipe_grid_text(&plate_grid(v), 1)
-            );
-            (
-                v.display_name().to_owned(),
-                content,
-                vec![BACK_TO_VARIANTS.to_owned()],
-            )
-        }
-        RecipePage::LodestarDetail => (
-            "Lodestar".to_owned(),
-            format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu from anywhere. Reusable; has a cooldown.",
-                recipe_grid_text(&LODESTAR_GRID, 1)
+                format!(
+                    "Recipe (Crafting Table):\n{}\n\nUse: sneak + right-click an Obelisk while holding to bind it, then right-click anywhere to teleport back. Consumed on use.",
+                    recipe_grid_text(&BOUND_PEARL_GRID, 2)
+                ),
+                vec![(BACK_TO_CATEGORIES.to_owned(), None)],
             ),
-            vec![BACK_TO_CATEGORIES.to_owned()],
-        ),
-        RecipePage::GildedEyeDetail => (
-            "Gilded Eye".to_owned(),
-            format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu; the eye is consumed on use.",
-                recipe_grid_text(&GILDED_EYE_GRID, 1)
-            ),
-            vec![BACK_TO_CATEGORIES.to_owned()],
-        ),
-        RecipePage::RecallShardDetail => (
-            "Recall Shard (x2)".to_owned(),
-            format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to return to your last Obelisk. Consumed on use.",
-                recipe_grid_text(&RECALL_SHARD_GRID, 2)
-            ),
-            vec![BACK_TO_CATEGORIES.to_owned()],
-        ),
-        RecipePage::BoundPearlDetail => (
-            "Bound Pearl (x2)".to_owned(),
-            format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: sneak + right-click an Obelisk while holding to bind it, then right-click anywhere to teleport back. Consumed on use.",
-                recipe_grid_text(&BOUND_PEARL_GRID, 2)
-            ),
-            vec![BACK_TO_CATEGORIES.to_owned()],
-        ),
-    };
+        };
 
     let mut form =
         SimpleFormBuilder::new(TextComponent::text(&title), TextComponent::text(&content));
-    for label in &buttons {
-        form = form.button(TextComponent::text(label), None);
+    for (label, icon) in &buttons {
+        form = form.button(TextComponent::text(label), icon.map(path_image));
     }
     let form_id = bedrock.open_form(form.build()).await;
     if let Ok(mut forms) = runtime.bedrock_forms.lock() {
@@ -1733,7 +1760,8 @@ async fn open_bedrock_obelisk_form(runtime: &Arc<Runtime>, player: &Player, view
             *dist,
             linking_plate.is_none().then_some(*xp),
         );
-        form = form.button(TextComponent::text(&label), None);
+        let image = crate::bedrock_icons::icon_path(&ws.icon_item).map(path_image);
+        form = form.button(TextComponent::text(&label), image);
         targets.push(ws.id);
     }
 

@@ -6,6 +6,7 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 
+mod bedrock_icons;
 mod commands;
 mod events;
 mod items;
