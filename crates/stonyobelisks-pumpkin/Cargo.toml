@@ -1,6 +1,6 @@
 [package]
-name = "stonywaystones-pumpkin"
-description = "Clean-room craftable Waystones, Warp Stones, Scrolls, and Warp Plates plugin for PumpkinMC"
+name = "stonyobelisks-pumpkin"
+description = "Clean-room craftable Obelisks, Lodestars, Activators, and Link Plates plugin for PumpkinMC"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ rust-version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-stonywaystones-core = { path = "../stonywaystones-core" }
+stonyobelisks-core = { path = "../stonyobelisks-core" }
 pumpkin-plugin-api.workspace = true
 serde.workspace = true
 serde_json.workspace = true

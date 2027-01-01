@@ -1,4 +1,4 @@
-//! StonyWaystones — Clean-room craftable Waystones, Warp Stones, Scrolls, and Warp Plates
+//! StonyObelisks — Clean-room craftable Obelisks, Lodestars, Activators, and Link Plates
 //! for PumpkinMC.
 
 #![deny(missing_docs)]
@@ -21,50 +21,50 @@ use pumpkin_plugin_api::permission::{
     Permission, PermissionChild, PermissionDefault, PermissionLevel,
 };
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Result, register_plugin, scheduler};
-use stonywaystones_core::Config;
+use stonyobelisks_core::Config;
 use tracing::{error, info};
 
 use crate::runtime::Runtime;
 
-/// Command aliases exposed by StonyWaystones (avoids colliding with `/ws` walk-speed plugins).
-pub(crate) const COMMAND_NAMES: [&str; 4] = ["waystones", "sws", "waystone", "stonywaystones"];
+/// Command aliases exposed by StonyObelisks (avoids colliding with `/ws` walk-speed plugins).
+pub(crate) const COMMAND_NAMES: [&str; 4] = ["obelisks", "so", "obelisk", "stonyobelisks"];
 
-/// Permission to open physical Waystones, travel items, Warp Plates, and personal `/sws` commands.
-pub(crate) const USE_PERM: &str = "stonywaystones:use";
-/// Permission to place Waystones and Warp Plates.
-pub(crate) const PLACE_PERM: &str = "stonywaystones:place";
-/// Permission to change an owned Waystone's visibility (`Discoverable` ↔ `Private`).
-pub(crate) const EDIT_VISIBILITY_PERM: &str = "stonywaystones:edit.visibility";
-/// Permission to toggle an owned Waystone's break & explosion protection.
-pub(crate) const EDIT_PROTECTION_PERM: &str = "stonywaystones:edit.protection";
-/// Permission to manage an owned Waystone's private share list.
-pub(crate) const EDIT_SHARE_PERM: &str = "stonywaystones:edit.share";
-/// Permission to set a Waystone to `Public` (global server visibility).
-pub(crate) const VISIBILITY_PUBLIC_PERM: &str = "stonywaystones:visibility.public";
-/// Permission to warp anywhere via `/sws warp <name>`.
-pub(crate) const COMMAND_WARP_PERM: &str = "stonywaystones:command.warp";
-/// Permission to open the Waystones GUI anywhere via `/sws menu`.
-pub(crate) const COMMAND_MENU_PERM: &str = "stonywaystones:command.menu";
+/// Permission to open physical Obelisks, travel items, Link Plates, and personal `/so` commands.
+pub(crate) const USE_PERM: &str = "stonyobelisks:use";
+/// Permission to place Obelisks and Link Plates.
+pub(crate) const PLACE_PERM: &str = "stonyobelisks:place";
+/// Permission to change an owned Obelisk's visibility (`Discoverable` ↔ `Private`).
+pub(crate) const EDIT_VISIBILITY_PERM: &str = "stonyobelisks:edit.visibility";
+/// Permission to toggle an owned Obelisk's break & explosion protection.
+pub(crate) const EDIT_PROTECTION_PERM: &str = "stonyobelisks:edit.protection";
+/// Permission to manage an owned Obelisk's private share list.
+pub(crate) const EDIT_SHARE_PERM: &str = "stonyobelisks:edit.share";
+/// Permission to set an Obelisk to `Public` (global server visibility).
+pub(crate) const VISIBILITY_PUBLIC_PERM: &str = "stonyobelisks:visibility.public";
+/// Permission to warp anywhere via `/so warp <name>`.
+pub(crate) const COMMAND_WARP_PERM: &str = "stonyobelisks:command.warp";
+/// Permission to open the Obelisks GUI anywhere via `/so menu`.
+pub(crate) const COMMAND_MENU_PERM: &str = "stonyobelisks:command.menu";
 /// Manager role: bypasses ownership, visibility, protection, limits, and travel restrictions.
-pub(crate) const MANAGE_PERM: &str = "stonywaystones:manage";
-/// Full administrative access (`/sws reload`, `/sws rebuild`, implies `manage`).
-pub(crate) const ADMIN_PERM: &str = "stonywaystones:admin";
+pub(crate) const MANAGE_PERM: &str = "stonyobelisks:manage";
+/// Full administrative access (`/so reload`, `/so rebuild`, implies `manage`).
+pub(crate) const ADMIN_PERM: &str = "stonyobelisks:admin";
 /// Bypass XP warp costs.
-pub(crate) const BYPASS_COST_PERM: &str = "stonywaystones:bypass.cost";
-/// Bypass warp & Warp Stone cooldowns and warmups.
-pub(crate) const BYPASS_COOLDOWN_PERM: &str = "stonywaystones:bypass.cooldown";
+pub(crate) const BYPASS_COST_PERM: &str = "stonyobelisks:bypass.cost";
+/// Bypass warp & Lodestar cooldowns and warmups.
+pub(crate) const BYPASS_COOLDOWN_PERM: &str = "stonyobelisks:bypass.cooldown";
 /// Bypass cross-dimension restrictions and dimension blacklists.
-pub(crate) const BYPASS_DIMENSION_PERM: &str = "stonywaystones:bypass.dimension";
+pub(crate) const BYPASS_DIMENSION_PERM: &str = "stonyobelisks:bypass.dimension";
 /// Bypass combat tag and nearby monster restrictions.
-pub(crate) const BYPASS_COMBAT_PERM: &str = "stonywaystones:bypass.combat";
-/// Bypass per-player and server-wide Waystone placement limits.
-pub(crate) const BYPASS_LIMIT_PERM: &str = "stonywaystones:bypass.limit";
+pub(crate) const BYPASS_COMBAT_PERM: &str = "stonyobelisks:bypass.combat";
+/// Bypass per-player and server-wide Obelisk placement limits.
+pub(crate) const BYPASS_LIMIT_PERM: &str = "stonyobelisks:bypass.limit";
 
-struct StonyWaystonesPlugin {
+struct StonyObelisksPlugin {
     runtime: OnceLock<Arc<Runtime>>,
 }
 
-impl Plugin for StonyWaystonesPlugin {
+impl Plugin for StonyObelisksPlugin {
     fn new() -> Self {
         Self {
             runtime: OnceLock::new(),
@@ -73,8 +73,8 @@ impl Plugin for StonyWaystonesPlugin {
 
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
-            name: "stonywaystones".to_owned(),
-            version: stonywaystones_core::VERSION.to_owned(),
+            name: "stonyobelisks".to_owned(),
+            version: stonyobelisks_core::VERSION.to_owned(),
             authors: vec!["ChaoniusMC".to_owned()],
             description:
                 "Clean-room craftable Obelisks, Lodestar, Gilded Eye, Recall Shard, Bound Pearl, and Link Plates for PumpkinMC"
@@ -90,7 +90,7 @@ impl Plugin for StonyWaystonesPlugin {
         let config = match Config::ensure_file(&config_path) {
             Ok(cfg) => cfg,
             Err(err) => {
-                error!(path = %config_path.display(), %err, "failed to load StonyWaystones config");
+                error!(path = %config_path.display(), %err, "failed to load StonyObelisks config");
                 return Err(format!("{}: {err}", config_path.display()));
             }
         };
@@ -100,12 +100,12 @@ impl Plugin for StonyWaystonesPlugin {
         let runtime = match Runtime::new(context.get_server(), config, data_folder) {
             Ok(rt) => Arc::new(rt),
             Err(err) => {
-                error!(%err, "failed to initialize StonyWaystones store");
+                error!(%err, "failed to initialize StonyObelisks store");
                 return Err(err.to_string());
             }
         };
         if self.runtime.set(runtime.clone()).is_err() {
-            return Err("stonywaystones is already loaded".to_owned());
+            return Err("stonyobelisks is already loaded".to_owned());
         }
 
         register_permissions(&context, &boot_policy)?;
@@ -251,13 +251,13 @@ impl Plugin for StonyWaystonesPlugin {
         let (ws_count, plate_count) = runtime
             .service
             .lock()
-            .map(|s| (s.waystone_count(), s.warp_plate_count()))
+            .map(|s| (s.obelisk_count(), s.link_plate_count()))
             .unwrap_or((0, 0));
         info!(
-            version = stonywaystones_core::VERSION,
-            waystones = ws_count,
-            warp_plates = plate_count,
-            "StonyWaystones loaded"
+            version = stonyobelisks_core::VERSION,
+            obelisks = ws_count,
+            link_plates = plate_count,
+            "StonyObelisks loaded"
         );
         Ok(())
     }
@@ -266,7 +266,7 @@ impl Plugin for StonyWaystonesPlugin {
         if let Some(rt) = self.runtime.get() {
             rt.clear_all_sign_prompts().await;
         }
-        info!("StonyWaystones unloaded");
+        info!("StonyObelisks unloaded");
         Ok(())
     }
 }
@@ -281,12 +281,12 @@ fn policy_default(allow: bool) -> PermissionDefault {
 
 fn register_permissions(
     context: &Context,
-    policy: &stonywaystones_core::config::PolicyConfig,
+    policy: &stonyobelisks_core::config::PolicyConfig,
 ) -> Result<()> {
     let perms = [
         (
             USE_PERM,
-            "Use physical Obelisks, Lodestar, Gilded Eye, Recall Shard, Bound Pearl, Link Plates, and personal /sws commands",
+            "Use physical Obelisks, Lodestar, Gilded Eye, Recall Shard, Bound Pearl, Link Plates, and personal /so commands",
             PermissionDefault::Allow,
             Vec::new(),
         ),
@@ -322,13 +322,13 @@ fn register_permissions(
         ),
         (
             COMMAND_WARP_PERM,
-            "Warp anywhere via /sws warp <name>",
+            "Warp anywhere via /so warp <name>",
             policy_default(policy.allow_command_warp),
             Vec::new(),
         ),
         (
             COMMAND_MENU_PERM,
-            "Open the Obelisks GUI anywhere via /sws menu",
+            "Open the Obelisks GUI anywhere via /so menu",
             policy_default(policy.allow_command_menu),
             Vec::new(),
         ),
@@ -423,7 +423,7 @@ fn register_permissions(
         ),
         (
             ADMIN_PERM,
-            "Full administrative control over StonyWaystones (/sws reload, /sws rebuild)",
+            "Full administrative control over StonyObelisks (/so reload, /so rebuild)",
             PermissionDefault::Op(PermissionLevel::Three),
             vec![PermissionChild {
                 node: MANAGE_PERM.to_owned(),
@@ -445,4 +445,4 @@ fn register_permissions(
     Ok(())
 }
 
-register_plugin!(StonyWaystonesPlugin);
+register_plugin!(StonyObelisksPlugin);

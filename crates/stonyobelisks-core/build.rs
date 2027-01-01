@@ -1,4 +1,4 @@
-//! Derives the build version from git (`STONYWAYSTONES_VERSION`).
+//! Derives the build version from git (`STONYOBELISKS_VERSION`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 fn main() {
     watch_git();
     let version = version();
-    println!("cargo:rustc-env=STONYWAYSTONES_VERSION={version}");
+    println!("cargo:rustc-env=STONYOBELISKS_VERSION={version}");
 }
 
 fn watch_git() {

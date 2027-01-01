@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# End-to-end headless smoke test for StonyWaystones on a real PumpkinMC server.
+# End-to-end headless smoke test for StonyObelisks on a real PumpkinMC server.
 #
 # Reuses a cached PumpkinMC release binary (or downloads and SHA-256-verifies it),
-# boots an ephemeral loopback instance with `stonywaystones_pumpkin.wasm`, exercises
+# boots an ephemeral loopback instance with `stonyobelisks_pumpkin.wasm`, exercises
 # core console commands and error handling, and shuts down cleanly.
 
 set -euo pipefail
@@ -10,9 +10,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUMPKIN_VERSION="${PUMPKIN_VERSION:-0.3.1+26.4.1-26.70}"
 PUMPKIN_ASSET="${PUMPKIN_ASSET:-pumpkin-X64-Linux}"
-CACHE_DIR="${PUMPKIN_CACHE_DIR:-$HOME/.cache/stonyperms-live-smoke}"
+CACHE_DIR="${PUMPKIN_CACHE_DIR:-$HOME/.cache/stonyobelisks-live-smoke}"
 PUMPKIN_BIN="${PUMPKIN_BIN:-$CACHE_DIR/${PUMPKIN_VERSION}-${PUMPKIN_ASSET}}"
-WASM_PATH="${1:-$REPO_ROOT/target/wasm32-wasip3/release/stonywaystones_pumpkin.wasm}"
+WASM_PATH="${1:-$REPO_ROOT/target/wasm32-wasip3/release/stonyobelisks_pumpkin.wasm}"
 
 for cmd in curl python3 script; do
     command -v "$cmd" >/dev/null 2>&1 || {
@@ -22,7 +22,7 @@ for cmd in curl python3 script; do
 done
 
 [[ -f "$WASM_PATH" ]] || {
-    echo "error: wasm component not found at $WASM_PATH (build it first with cargo build --release --target wasm32-wasip3 -p stonywaystones-pumpkin)" >&2
+    echo "error: wasm component not found at $WASM_PATH (build it first with cargo build --release --target wasm32-wasip3 -p stonyobelisks-pumpkin)" >&2
     exit 1
 }
 
@@ -44,7 +44,7 @@ ensure_pumpkin_bin() {
     local checksums_file="${PUMPKIN_BIN}.checksums.sha256"
 
     if [[ ! -s "$checksums_file" ]]; then
-        echo "[waystones-smoke] Fetching checksums for Pumpkin $PUMPKIN_VERSION..."
+        echo "[stonyobelisks-smoke] Fetching checksums for Pumpkin $PUMPKIN_VERSION..."
         curl -fsSL --retry 3 "$base_url/checksums.sha256" -o "$checksums_file"
     fi
 
@@ -55,7 +55,7 @@ ensure_pumpkin_bin() {
         exit 1
     }
 
-    echo "[waystones-smoke] Downloading Pumpkin $PUMPKIN_VERSION ($PUMPKIN_ASSET)..."
+    echo "[stonyobelisks-smoke] Downloading Pumpkin $PUMPKIN_VERSION ($PUMPKIN_ASSET)..."
     local tmp_bin="${PUMPKIN_BIN}.download.$$"
     curl -fsSL --retry 3 "$base_url/$PUMPKIN_ASSET" -o "$tmp_bin"
     chmod +x "$tmp_bin"
@@ -72,9 +72,9 @@ ensure_pumpkin_bin() {
 
 ensure_pumpkin_bin
 WASM_SHA="$(sha256_file "$WASM_PATH")"
-echo "[waystones-smoke] Testing $(basename "$WASM_PATH") (sha256=${WASM_SHA:0:12}...) on Pumpkin $PUMPKIN_VERSION"
+echo "[stonyobelisks-smoke] Testing $(basename "$WASM_PATH") (sha256=${WASM_SHA:0:12}...) on Pumpkin $PUMPKIN_VERSION"
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stonywaystones-smoke.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stonyobelisks-smoke.XXXXXX")"
 SRV_PID=""
 cleanup() {
     local code=$?
@@ -94,7 +94,7 @@ RAW_LOG="$WORK_DIR/host.raw.log"
 CLEAN_LOG="$WORK_DIR/host.log"
 FIFO="$WORK_DIR/console.fifo"
 mkdir -p "$SRV_DIR/plugins"
-cp "$WASM_PATH" "$SRV_DIR/plugins/stonywaystones.wasm"
+cp "$WASM_PATH" "$SRV_DIR/plugins/stonyobelisks.wasm"
 mkfifo "$FIFO"
 
 JPORT="$(free_tcp_port)"
@@ -115,8 +115,8 @@ enabled = true
 ask_permission_confirmation = false
 allow_unsigned = true
 
-[plugins.overrides."stonywaystones"]
-permissions = ["fs.read.data", "fs.write.data"]
+[plugins.overrides."stonyobelisks"]
+allowed_permissions = ["fs.read.data", "fs.write.data"]
 TOML
 
 (
@@ -150,49 +150,49 @@ wait_for_log() {
     exit 1
 }
 
-wait_for_log "StonyWaystones loaded" 35
-wait_for_log "registered StonyWaystones crafting recipes" 15
+wait_for_log "StonyObelisks loaded" 35
+wait_for_log "registered StonyObelisks crafting recipes" 15
 
 # Exercise commands via server console
-printf 'sws info\n' >&3
-wait_for_log "StonyWaystones Info" 10
+printf 'so info\n' >&3
+wait_for_log "StonyObelisks Info" 10
 wait_for_log "Obelisks: 0 \| Link Plates: 0" 10
 
-printf 'sws help 1\n' >&3
-wait_for_log "StonyWaystones Help \(Page 1/2\)" 10
+printf 'so help 1\n' >&3
+wait_for_log "StonyObelisks Help \(Page 1/2\)" 10
 
-printf 'sws help 2\n' >&3
-wait_for_log "StonyWaystones Help \(Page 2/2\)" 10
+printf 'so help 2\n' >&3
+wait_for_log "StonyObelisks Help \(Page 2/2\)" 10
 
-printf 'sws list\n' >&3
+printf 'so list\n' >&3
 wait_for_log "Obelisks \(0 total, page 1/1\)" 10
 
-printf 'sws reload\n' >&3
+printf 'so reload\n' >&3
 wait_for_log "Reloaded config\.toml and synced 0 Obelisk nameplate" 10
 
-printf 'sws rebuild\n' >&3
+printf 'so rebuild\n' >&3
 wait_for_log "Rebuilt 0 Obelisk monument" 10
 
-printf 'sws recipes\n' >&3
+printf 'so recipes\n' >&3
 wait_for_log "Only players can open the interactive recipe viewer\." 10
 
-printf 'sws remove NonExistentStone\n' >&3
+printf 'so remove NonExistentStone\n' >&3
 wait_for_log "Obelisk not found\." 10
 
-printf 'sws unknowncmd\n' >&3
+printf 'so unknowncmd\n' >&3
 wait_for_log "Incorrect argument for command" 10
 
-printf 'waystones info\n' >&3
-wait_for_log "StonyWaystones Info" 10
+printf 'obelisks info\n' >&3
+wait_for_log "StonyObelisks Info" 10
 
-printf 'waystone help 2\n' >&3
-wait_for_log "StonyWaystones Help \(Page 2/2\)" 10
+printf 'obelisk help 2\n' >&3
+wait_for_log "StonyObelisks Help \(Page 2/2\)" 10
 
-printf 'stonywaystones help 1\n' >&3
-wait_for_log "StonyWaystones Help \(Page 1/2\)" 10
+printf 'stonyobelisks help 1\n' >&3
+wait_for_log "StonyObelisks Help \(Page 1/2\)" 10
 
 # Verify auto-generated config.toml exists and is non-empty
-CFG_FILE="$SRV_DIR/plugins/data/stonywaystones/config.toml"
+CFG_FILE="$SRV_DIR/plugins/data/stonyobelisks/config.toml"
 [[ -s "$CFG_FILE" ]] || {
     echo "error: expected auto-generated config at $CFG_FILE" >&2
     exit 1
@@ -210,4 +210,4 @@ exec 3>&-
 wait "$SRV_PID" 2>/dev/null || true
 SRV_PID=""
 
-echo "[waystones-smoke] PASS on Pumpkin $PUMPKIN_VERSION (41 recipes + config + commands + clean shutdown)"
+echo "[stonyobelisks-smoke] PASS on Pumpkin $PUMPKIN_VERSION (41 recipes + config + commands + clean shutdown)"

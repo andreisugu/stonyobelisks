@@ -2,9 +2,8 @@
 #
 # git-version.sh - the version this checkout is, derived from git.
 #
-# The tag is the source of truth for the StonyPerms version. stonyperms-gate,
-# stonyperms-pumpkin and stonyperms-java are released as a family: one release names one
-# version in all three, and nothing stores that number, so every build asks git instead.
+# The git tag is the source of truth for the StonyObelisks version; nothing stores that
+# number, so every build asks git instead.
 #
 #   exactly on v0.4.0                        0.4.0
 #   three commits after v0.4.0               0.4.0-dev.3+gabc1234
@@ -17,13 +16,12 @@
 #
 # The result is checked against the version grammar before it is printed, so a caller can
 # trust stdout without re-checking it: a value that is not MAJOR.MINOR.PATCH[...] is a bug
-# here, not a version to publish. --tag is what a tag build runs, and it is the enforcement
-# that replaced comparing VERSION files across the three repositories: a tag that names one
+# here, not a version to publish. --tag is what a tag build runs: a tag that names one
 # number while its build reports another fails here, in the build, before it can ship.
 #
 # A shallow clone cannot answer, because git describe needs the history behind HEAD. That is
 # an error rather than a 0.0.0 that looks like an untagged build, so a missing fetch-depth: 0
-# in a workflow is reported instead of published. See docs/versioning.md.
+# in a workflow is reported instead of published.
 #
 # Exit status: 0 the version was printed; 1 git cannot answer (no git, no checkout, shallow
 # history) or the version is not the tag's; 2 bad usage.
@@ -31,8 +29,8 @@
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-# Keep in step with the patterns in scripts/check-release-parity.sh, .github/workflows/*.yml
-# and the three build-side derivations (version.go, build.rs, build.gradle.kts).
+# Keep in step with the version patterns in .github/workflows/*.yml and the build-side
+# derivation in crates/stonyobelisks-core/build.rs.
 # Semver, with the build-metadata field the -dev form needs: 0.4.0, 0.4.0-dirty,
 # 0.4.0-dev.3+gabc1234. `+` is written in a bracket expression because it is a quantifier in
 # the ERE this uses.

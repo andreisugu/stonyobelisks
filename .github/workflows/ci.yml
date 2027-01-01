@@ -55,7 +55,7 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
       - name: Build wasm32-wasip3 release component
-        run: cargo build --release --target "$WASM_TARGET" -p stonywaystones-pumpkin --locked
+        run: cargo build --release --target "$WASM_TARGET" -p stonyobelisks-pumpkin --locked
 
   shell:
     name: Shell scripts

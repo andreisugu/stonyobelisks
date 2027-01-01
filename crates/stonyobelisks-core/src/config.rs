@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::model::Visibility;
 
-/// Top-level StonyWaystones plugin configuration (`config.toml`).
+/// Top-level StonyObelisks plugin configuration (`config.toml`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -31,9 +31,9 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PolicyConfig {
-    /// Allow non-OP players to warp anywhere via `/sws warp <name>`.
+    /// Allow non-OP players to warp anywhere via `/so warp <name>`.
     pub allow_command_warp: bool,
-    /// Allow non-OP players to open the Obelisks GUI anywhere via `/sws menu`.
+    /// Allow non-OP players to open the Obelisks GUI anywhere via `/so menu`.
     pub allow_command_menu: bool,
     /// Allow non-OP owners to set their Obelisks to `Public`.
     pub allow_public_visibility: bool,
@@ -86,7 +86,7 @@ pub struct GeneralConfig {
     /// Spawn a floating `TextDisplay` nameplate above each placed obelisk.
     pub display_nameplates: bool,
     /// Spawn a floating `TextDisplay` nameplate above each placed link plate.
-    pub display_warp_plate_nameplates: bool,
+    pub display_link_plate_nameplates: bool,
     /// Show destination block coordinates in the obelisk GUI and list output.
     pub show_coordinates_in_gui: bool,
     /// Sort global/public obelisks ahead of discovered/private ones in the GUI.
@@ -105,7 +105,7 @@ impl Default for GeneralConfig {
             default_visibility: Visibility::Discoverable,
             default_protected: true,
             display_nameplates: true,
-            display_warp_plate_nameplates: true,
+            display_link_plate_nameplates: true,
             show_coordinates_in_gui: true,
             public_first_in_gui: true,
             auto_discover_on_place: true,
@@ -124,9 +124,9 @@ pub struct LimitsConfig {
     /// Maximum obelisks across the entire server (`0` = unlimited).
     pub max_server_total: usize,
     /// Maximum Link Plates a single player may own (`0` = unlimited).
-    pub max_warp_plates_per_player: usize,
+    pub max_link_plates_per_player: usize,
     /// Maximum players in a single obelisk's `Shared With` list (`0` = unlimited).
-    pub max_shared_per_waystone: usize,
+    pub max_shared_per_obelisk: usize,
     /// Minimum Euclidean horizontal distance in blocks between two obelisks in the same world.
     pub min_distance_blocks: u32,
     /// Dimensions where placing or warping to/from obelisks is blocked (e.g. `minecraft:the_end`).
@@ -138,8 +138,8 @@ impl Default for LimitsConfig {
         Self {
             max_per_player: 10,
             max_server_total: 0,
-            max_warp_plates_per_player: 10,
-            max_shared_per_waystone: 25,
+            max_link_plates_per_player: 10,
+            max_shared_per_obelisk: 25,
             min_distance_blocks: 32,
             blacklisted_dimensions: Vec::new(),
         }
@@ -161,7 +161,7 @@ pub struct TravelConfig {
     /// Per-player cooldown in seconds between obelisk warps.
     pub cooldown_seconds: u64,
     /// Cooldown in seconds after using a reusable Lodestar item.
-    pub warp_stone_cooldown_seconds: u64,
+    pub lodestar_cooldown_seconds: u64,
     /// Stand-still warmup delay in seconds before teleporting (`0` = instant).
     pub warmup_seconds: u64,
     /// Whether players can warp across different dimensions/worlds.
@@ -177,11 +177,11 @@ pub struct TravelConfig {
     /// Bring the player's currently ridden vehicle (horse, boat, camel, etc.) along on same-dimension warps.
     pub teleport_ridden_vehicle: bool,
     /// Cooldown in seconds before a player can trigger a Link Plate again (prevents ping-pong).
-    pub warp_plate_cooldown_seconds: u64,
+    pub link_plate_cooldown_seconds: u64,
     /// Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
-    pub scrolls_waive_xp: bool,
+    pub activators_waive_xp: bool,
     /// Whether stepping on a linked Link Plate charges XP levels (`false` = free hub pads).
-    pub warp_plates_cost_xp: bool,
+    pub link_plates_cost_xp: bool,
     /// Play particle bursts on activation, binding, and warping.
     pub enable_particles: bool,
     /// Play sound effects on activation, binding, and warping.
@@ -196,7 +196,7 @@ impl Default for TravelConfig {
             xp_cost_levels_cross_dimension: 3,
             xp_cost_levels_max: 5,
             cooldown_seconds: 5,
-            warp_stone_cooldown_seconds: 60,
+            lodestar_cooldown_seconds: 60,
             warmup_seconds: 0,
             allow_cross_dimension: true,
             allow_in_combat: false,
@@ -204,9 +204,9 @@ impl Default for TravelConfig {
             block_when_monsters_nearby: true,
             monster_check_radius: 8.0,
             teleport_ridden_vehicle: true,
-            warp_plate_cooldown_seconds: 4,
-            scrolls_waive_xp: true,
-            warp_plates_cost_xp: false,
+            link_plate_cooldown_seconds: 4,
+            activators_waive_xp: true,
+            link_plates_cost_xp: false,
             enable_particles: true,
             enable_sounds: true,
         }
@@ -218,22 +218,22 @@ impl Default for TravelConfig {
 #[serde(default)]
 pub struct RecipesConfig {
     /// Register crafting recipes for all 20 Obelisk monument variants.
-    pub enable_waystone_recipes: bool,
+    pub enable_obelisk_recipes: bool,
     /// Register the reusable Lodestar recipe.
-    pub enable_warp_stone: bool,
+    pub enable_lodestar: bool,
     /// Register Gilded Eye, Recall Shard, and Bound Pearl recipes.
-    pub enable_scrolls: bool,
+    pub enable_activators: bool,
     /// Register the step-on Link Plate recipe.
-    pub enable_warp_plates: bool,
+    pub enable_link_plates: bool,
 }
 
 impl Default for RecipesConfig {
     fn default() -> Self {
         Self {
-            enable_waystone_recipes: true,
-            enable_warp_stone: true,
-            enable_scrolls: true,
-            enable_warp_plates: true,
+            enable_obelisk_recipes: true,
+            enable_lodestar: true,
+            enable_activators: true,
+            enable_link_plates: true,
         }
     }
 }
@@ -283,8 +283,8 @@ impl Config {
 }
 
 /// Commented default `config.toml` written on first load.
-pub const DEFAULT_CONFIG_TOML: &str = r#"# StonyWaystones configuration (clean-room Obelisks for PumpkinMC)
-# Run `/sws reload` after editing to hot-reload settings.
+pub const DEFAULT_CONFIG_TOML: &str = r#"# StonyObelisks configuration (clean-room Obelisks for PumpkinMC)
+# Run `/so reload` after editing to hot-reload settings.
 
 [general]
 # Default visibility for newly placed obelisks: "discoverable", "public", or "private".
@@ -294,8 +294,8 @@ default_protected = true
 # Display floating TextDisplay nameplates above placed obelisks.
 display_nameplates = true
 # Display floating TextDisplay nameplates above placed link plates.
-display_warp_plate_nameplates = true
-# Show X/Y/Z coordinates in GUI tooltips and `/sws list`.
+display_link_plate_nameplates = true
+# Show X/Y/Z coordinates in GUI tooltips and `/so list`.
 show_coordinates_in_gui = true
 # List global/public obelisks ahead of discovered/private ones.
 public_first_in_gui = true
@@ -308,9 +308,9 @@ pedestal_block_icon = true
 
 [policy]
 # Standalone server defaults (also used as initial defaults when StonyPerms is installed).
-# Allow non-OP players to warp anywhere via `/sws warp <name>`.
+# Allow non-OP players to warp anywhere via `/so warp <name>`.
 allow_command_warp = false
-# Allow non-OP players to open the Obelisks GUI anywhere via `/sws menu`.
+# Allow non-OP players to open the Obelisks GUI anywhere via `/so menu`.
 allow_command_menu = false
 # Allow non-OP owners to set an Obelisk to "public" (global visibility).
 allow_public_visibility = false
@@ -329,9 +329,9 @@ max_per_player = 10
 # Max obelisks server-wide (0 = unlimited).
 max_server_total = 0
 # Max Link Plates per player (0 = unlimited).
-max_warp_plates_per_player = 10
+max_link_plates_per_player = 10
 # Max shared players per Obelisk (0 = unlimited).
-max_shared_per_waystone = 25
+max_shared_per_obelisk = 25
 # Minimum horizontal distance in blocks between two obelisks in the same world.
 min_distance_blocks = 32
 # World/dimension keys where obelisks cannot be placed or warped to/from.
@@ -349,7 +349,7 @@ xp_cost_levels_max = 5
 # Per-player cooldown in seconds between warps.
 cooldown_seconds = 5
 # Cooldown in seconds for the reusable Lodestar item.
-warp_stone_cooldown_seconds = 60
+lodestar_cooldown_seconds = 60
 # Stand-still warmup delay in seconds before teleporting (0 = instant).
 warmup_seconds = 0
 # Allow warping between different dimensions/worlds.
@@ -365,11 +365,11 @@ monster_check_radius = 8.0
 # Same-dimension only (PumpkinMC does not support cross-dimension entity teleports yet).
 teleport_ridden_vehicle = true
 # Anti-bounce cooldown in seconds between Link Plate triggers.
-warp_plate_cooldown_seconds = 4
+link_plate_cooldown_seconds = 4
 # Whether Gilded Eye, Recall Shard, and Bound Pearl waive XP level warp costs.
-scrolls_waive_xp = true
+activators_waive_xp = true
 # Whether stepping on a linked Link Plate charges XP levels (false = free hub pads).
-warp_plates_cost_xp = false
+link_plates_cost_xp = false
 # Play particle bursts on activation, binding, and warping.
 enable_particles = true
 # Play sound effects on activation, binding, and warping.
@@ -377,8 +377,8 @@ enable_sounds = true
 
 [recipes]
 # Recipe toggles take effect on server restart (Pumpkin registers recipes at plugin load).
-enable_waystone_recipes = true
-enable_warp_stone = true
-enable_scrolls = true
-enable_warp_plates = true
+enable_obelisk_recipes = true
+enable_lodestar = true
+enable_activators = true
+enable_link_plates = true
 "#;

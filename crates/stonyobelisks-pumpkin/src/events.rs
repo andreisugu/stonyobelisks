@@ -1,4 +1,4 @@
-//! Pumpkin event handlers for placement, protection, explosions, travel items, GUIs, Forms, and Warp Plates.
+//! Pumpkin event handlers for placement, protection, explosions, travel items, GUIs, Forms, and Link Plates.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,12 +16,12 @@ use pumpkin_plugin_api::java_packets::ServerboundPacket as JavaServerboundPacket
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::{Server, scheduler};
-use stonywaystones_core::recipes::{
+use stonyobelisks_core::recipes::{
     compute_missing_items, deduct_ingredients, is_candidate_output, is_discovery_trigger_item,
     match_crafted_recipe, qualify_item_id, ratchet_baseline, reconcile_crafted_output,
 };
-use stonywaystones_core::{
-    BlockCoord, DimensionPos, PlaceCheck, TravelItemKind, WarpPlateVariant, WaystoneVariant,
+use stonyobelisks_core::{
+    BlockCoord, DimensionPos, LinkPlateVariant, ObeliskVariant, PlaceCheck, TravelItemKind,
 };
 use uuid::Uuid;
 
@@ -49,7 +49,7 @@ fn resync_inventory_after_cancel(player_uuid: Uuid) {
     });
 }
 
-/// Handles placing craftable Waystones and Warp Plates.
+/// Handles placing craftable Obelisks and Link Plates.
 pub struct OnBlockPlace {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -87,13 +87,13 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
         let player_name = ev.player.get_name();
 
         match identified.kind {
-            TravelItemKind::Waystone(variant) => {
+            TravelItemKind::Obelisk(variant) => {
                 if !ev.player.has_permission(PLACE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to place Obelisks.",
+                        "&6[SO]&r &cYou do not have permission to place Obelisks.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -103,7 +103,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                 if !monument::top_space_is_clear(&world, &coord) {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cNeed 1 empty block directly above to build an Obelisk.",
+                        "&6[SO]&r &cNeed 1 empty block directly above to build an Obelisk.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -153,7 +153,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     let Ok(mut svc) = self.runtime.service.lock() else {
                         return;
                     };
-                    svc.place_waystone(req)
+                    svc.place_obelisk(req)
                 };
 
                 match placed {
@@ -174,7 +174,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                             if base_state.is_air {
                                 // Vanilla placement was aborted (e.g. spawn protection); roll back cleanly.
                                 if let Ok(mut svc) = rt.service.lock() {
-                                    let _ = svc.remove_waystone(ws_clone.id, None, true);
+                                    let _ = svc.remove_obelisk(ws_clone.id, None, true);
                                 }
                                 if let Some(p) = server.get_player_by_uuid(wit_player) {
                                     let inv = p.get_inventory();
@@ -205,7 +205,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 Runtime::send_player(
                                     &p,
                                     &format!(
-                                        "&6[SW]&r &aPlaced Obelisk &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
+                                        "&6[SO]&r &aPlaced Obelisk &f{}&a (&7{}&a). Right-click it to travel or manage settings.",
                                         ws_clone.name,
                                         ws_clone.visibility.label()
                                     ),
@@ -216,7 +216,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     Err(err) => {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                         resync_inventory_after_cancel(player_uuid);
                         ev.cancelled = true;
@@ -224,13 +224,13 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     }
                 }
             }
-            TravelItemKind::WarpPlate(variant) => {
+            TravelItemKind::LinkPlate(variant) => {
                 if !ev.player.has_permission(PLACE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to place Link Plates.",
+                        "&6[SO]&r &cYou do not have permission to place Link Plates.",
                     );
                     resync_inventory_after_cancel(player_uuid);
                     ev.cancelled = true;
@@ -243,7 +243,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     let Ok(mut svc) = self.runtime.service.lock() else {
                         return;
                     };
-                    svc.place_warp_plate(
+                    svc.place_link_plate(
                         DimensionPos {
                             coord: coord.clone(),
                             yaw: ev.player.get_yaw(),
@@ -272,7 +272,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 w.get_block_state(monument::to_block_pos(&plate_clone.pos.coord));
                             if base_state.is_air {
                                 if let Ok(mut svc) = rt.service.lock() {
-                                    let _ = svc.remove_warp_plate(plate_clone.id, None, true);
+                                    let _ = svc.remove_link_plate(plate_clone.id, None, true);
                                 }
                                 if let Some(p) = server.get_player_by_uuid(wit_player) {
                                     let inv = p.get_inventory();
@@ -286,7 +286,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 }
                                 return;
                             }
-                            ui::refresh_warp_plate_nameplate(&rt, &plate_clone).await;
+                            ui::refresh_link_plate_nameplate(&rt, &plate_clone).await;
                             if let Some(p) = server.get_player_by_uuid(wit_player) {
                                 let (particles, sounds) = rt.fx_flags();
                                 monument::play_activate_fx(
@@ -298,7 +298,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                                 Runtime::send_player(
                                     &p,
                                     &format!(
-                                        "&6[SW]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Obelisk.",
+                                        "&6[SO]&r &aPlaced &f{}&a. Sneak + right-click it to link a destination Obelisk.",
                                         plate_clone.name
                                     ),
                                 );
@@ -308,7 +308,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
                     Err(err) => {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                         resync_inventory_after_cancel(player_uuid);
                         ev.cancelled = true;
@@ -321,7 +321,7 @@ impl EventHandler<BlockPlaceEvent> for OnBlockPlace {
     }
 }
 
-/// Handles breaking Waystones and Warp Plates with ownership/protection checks and clean drops.
+/// Handles breaking Obelisks and Link Plates with ownership/protection checks and clean drops.
 pub struct OnBlockBreak {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -351,9 +351,9 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 return;
             };
             (
-                svc.waystone_at(&coord).cloned(),
-                svc.warp_plate_at(&coord).cloned(),
-                svc.warp_plate_at(&coord.above()).cloned(),
+                svc.obelisk_at(&coord).cloned(),
+                svc.link_plate_at(&coord).cloned(),
+                svc.link_plate_at(&coord.above()).cloned(),
             )
         };
 
@@ -371,8 +371,8 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 let Ok(mut svc) = self.runtime.service.lock() else {
                     return;
                 };
-                let plates = svc.warp_plates_targeting(ws.id);
-                let res = svc.remove_waystone(ws.id, actor_uuid, is_manager);
+                let plates = svc.link_plates_targeting(ws.id);
+                let res = svc.remove_obelisk(ws.id, actor_uuid, is_manager);
                 (plates, res)
             };
 
@@ -381,13 +381,13 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     monument::remove_nameplate(&ev.target_world, &removed);
                     monument::clear_monument_blocks(&ev.target_world, &removed).await;
                     for mut plate in linked_plates {
-                        plate.target_waystone = None;
-                        ui::refresh_warp_plate_nameplate(&self.runtime, &plate).await;
+                        plate.target_obelisk = None;
+                        ui::refresh_link_plate_nameplate(&self.runtime, &plate).await;
                     }
 
                     if !is_creative {
                         let drop =
-                            items::build_named_waystone_drop(removed.variant, &removed.name).await;
+                            items::build_named_obelisk_drop(removed.variant, &removed.name).await;
                         let drop_pos: Position = (
                             f64::from(removed.pos.coord.x) + 0.5,
                             f64::from(removed.pos.coord.y) + 0.5,
@@ -407,7 +407,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &eRemoved Obelisk &f{}&e.", removed.name),
+                            &format!("&6[SO]&r &eRemoved Obelisk &f{}&e.", removed.name),
                         );
                     }
                     ev.should_drop = false;
@@ -417,7 +417,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                     }
                     ev.cancelled = true;
@@ -440,15 +440,15 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 let Ok(mut svc) = self.runtime.service.lock() else {
                     return;
                 };
-                svc.remove_warp_plate(plate.id, actor_uuid, is_manager)
+                svc.remove_link_plate(plate.id, actor_uuid, is_manager)
             };
             match remove_res {
                 Ok(removed) => {
-                    monument::remove_warp_plate_nameplate(&ev.target_world, &removed);
-                    monument::clear_warp_plate_block(&ev.target_world, &removed).await;
+                    monument::remove_link_plate_nameplate(&ev.target_world, &removed);
+                    monument::clear_link_plate_block(&ev.target_world, &removed).await;
                     if !is_creative {
                         let drop =
-                            items::build_item(TravelItemKind::WarpPlate(removed.variant), 1).await;
+                            items::build_item(TravelItemKind::LinkPlate(removed.variant), 1).await;
                         let drop_pos: Position = (
                             f64::from(removed.pos.coord.x) + 0.5,
                             f64::from(removed.pos.coord.y) + 0.3,
@@ -468,7 +468,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &eRemoved &f{}&e.", removed.name),
+                            &format!("&6[SO]&r &eRemoved &f{}&e.", removed.name),
                         );
                     }
                     ev.should_drop = false;
@@ -478,7 +478,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                     if let Some(ref p) = ev.player {
                         Runtime::send_player(
                             p,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                     }
                     ev.cancelled = true;
@@ -504,7 +504,7 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 if let Some(ref p) = ev.player {
                     Runtime::send_player(
                         p,
-                        "&6[SW]&r &cYou cannot break the block beneath a protected Link Plate.",
+                        "&6[SO]&r &cYou cannot break the block beneath a protected Link Plate.",
                     );
                 }
                 ev.cancelled = true;
@@ -515,14 +515,14 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                 let Ok(mut svc) = self.runtime.service.lock() else {
                     return;
                 };
-                svc.remove_warp_plate(plate.id, actor_uuid, is_manager)
+                svc.remove_link_plate(plate.id, actor_uuid, is_manager)
             };
             if let Ok(removed) = remove_res {
-                monument::remove_warp_plate_nameplate(&ev.target_world, &removed);
-                monument::clear_warp_plate_block(&ev.target_world, &removed).await;
+                monument::remove_link_plate_nameplate(&ev.target_world, &removed);
+                monument::clear_link_plate_block(&ev.target_world, &removed).await;
                 if !is_creative {
                     let drop =
-                        items::build_item(TravelItemKind::WarpPlate(removed.variant), 1).await;
+                        items::build_item(TravelItemKind::LinkPlate(removed.variant), 1).await;
                     let drop_pos: Position = (
                         f64::from(removed.pos.coord.x) + 0.5,
                         f64::from(removed.pos.coord.y) + 0.3,
@@ -540,14 +540,14 @@ impl EventHandler<BlockBreakEvent> for OnBlockBreak {
                         .await;
                 }
                 if let Some(ref p) = ev.player {
-                    Runtime::send_player(p, &format!("&6[SW]&r &eRemoved &f{}&e.", removed.name));
+                    Runtime::send_player(p, &format!("&6[SO]&r &eRemoved &f{}&e.", removed.name));
                 }
             }
         }
     }
 }
 
-/// Cleans up unprotected waystones and warp plates destroyed by non-player world mechanics.
+/// Cleans up unprotected obelisks and link plates destroyed by non-player world mechanics.
 pub struct OnBlockDestroy {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -566,18 +566,18 @@ impl EventHandler<BlockDestroyEvent> for OnBlockDestroy {
             let Ok(svc) = self.runtime.service.lock() else {
                 return;
             };
-            let ws = svc.waystone_at(&coord).filter(|w| !w.protected).cloned();
+            let ws = svc.obelisk_at(&coord).filter(|w| !w.protected).cloned();
             let plate = svc
-                .warp_plate_at(&coord)
-                .or_else(|| svc.warp_plate_at(&coord.above()))
+                .link_plate_at(&coord)
+                .or_else(|| svc.link_plate_at(&coord.above()))
                 .filter(|p| !p.protected)
                 .cloned();
             (ws, plate)
         };
         if let Some(ws) = unprotected_ws {
             let linked_plates = if let Ok(mut svc) = self.runtime.service.lock() {
-                let plates = svc.warp_plates_targeting(ws.id);
-                let _ = svc.remove_waystone(ws.id, None, true);
+                let plates = svc.link_plates_targeting(ws.id);
+                let _ = svc.remove_obelisk(ws.id, None, true);
                 plates
             } else {
                 Vec::new()
@@ -585,21 +585,21 @@ impl EventHandler<BlockDestroyEvent> for OnBlockDestroy {
             monument::remove_nameplate(&ev.target_world, &ws);
             monument::clear_monument_blocks(&ev.target_world, &ws).await;
             for mut plate in linked_plates {
-                plate.target_waystone = None;
-                ui::refresh_warp_plate_nameplate(&self.runtime, &plate).await;
+                plate.target_obelisk = None;
+                ui::refresh_link_plate_nameplate(&self.runtime, &plate).await;
             }
         }
         if let Some(plate) = unprotected_plate {
             if let Ok(mut svc) = self.runtime.service.lock() {
-                let _ = svc.remove_warp_plate(plate.id, None, true);
+                let _ = svc.remove_link_plate(plate.id, None, true);
             }
-            monument::remove_warp_plate_nameplate(&ev.target_world, &plate);
-            monument::clear_warp_plate_block(&ev.target_world, &plate).await;
+            monument::remove_link_plate_nameplate(&ev.target_world, &plate);
+            monument::clear_link_plate_block(&ev.target_world, &plate).await;
         }
     }
 }
 
-/// Protects waystones and warp plates with `protected = true` from explosions (Creepers, TNT, Withers).
+/// Protects obelisks and link plates with `protected = true` from explosions (Creepers, TNT, Withers).
 pub struct OnEntityExplode {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -632,7 +632,7 @@ impl EventHandler<EntityExplodeEvent> for OnEntityExplode {
     }
 }
 
-/// Handles right-clicking Waystones, Warp Plates, Warp Stones, and Scrolls.
+/// Handles right-clicking Obelisks, Link Plates, Lodestars, and Activators.
 pub struct OnPlayerInteract {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -659,7 +659,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
             None => None,
         };
 
-        // 1. Right-click on a physical Waystone or Warp Plate
+        // 1. Right-click on a physical Obelisk or Link Plate
         if ev.action == InteractAction::RightClickBlock
             && let Some(pos) = ev.clicked_pos
         {
@@ -671,8 +671,8 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     return;
                 };
                 (
-                    svc.waystone_at(&coord).cloned(),
-                    svc.warp_plate_at(&coord).cloned(),
+                    svc.obelisk_at(&coord).cloned(),
+                    svc.link_plate_at(&coord).cloned(),
                 )
             };
 
@@ -682,7 +682,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Obelisks.",
+                        "&6[SO]&r &cYou do not have permission to use Obelisks.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -691,7 +691,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
 
                 if ev.player.is_sneaking()
                     && let Some(ref info) = held_id
-                    && info.kind == TravelItemKind::BoundScroll
+                    && info.kind == TravelItemKind::BoundPearl
                     && let Some(stack) = held_item
                 {
                     let now_ms = Runtime::now_millis();
@@ -710,13 +710,13 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                                 false
                             });
                     if !recently_bound {
-                        items::bind_scroll_item(&stack, ws.id, &ws.name).await;
+                        items::bind_pearl_item(&stack, ws.id, &ws.name).await;
                         ev.player.get_inventory().set_main_hand(Some(stack)).await;
                         let (particles, sounds) = self.runtime.fx_flags();
                         monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &aBound Pearl to Obelisk &f{}&a.", ws.name),
+                            &format!("&6[SO]&r &aBound Pearl to Obelisk &f{}&a.", ws.name),
                         );
                     }
                     ev.cancelled = true;
@@ -736,11 +736,11 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     monument::play_activate_fx(&ev.player, &ws.pos.coord, particles, sounds);
                     Runtime::send_player(
                         &ev.player,
-                        &format!("&6[SW]&r &aDiscovered Obelisk &f&l{}&a!", ws.name),
+                        &format!("&6[SO]&r &aDiscovered Obelisk &f&l{}&a!", ws.name),
                     );
                 }
 
-                ui::open_waystone_menu(
+                ui::open_obelisk_menu(
                     &self.runtime,
                     &ev.player,
                     Some(ws.id),
@@ -762,13 +762,13 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 if !is_manager && plate.owner_uuid != Some(player_uuid) {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cOnly the Link Plate owner or a manager can link it.",
+                        "&6[SO]&r &cOnly the Link Plate owner or a manager can link it.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
                 }
-                ui::open_waystone_menu(
+                ui::open_obelisk_menu(
                     &self.runtime,
                     &ev.player,
                     None,
@@ -787,13 +787,13 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
         // 2. Travel items used in hand
         let Some(held_info) = held_id else { return };
         match held_info.kind {
-            TravelItemKind::WarpStone => {
+            TravelItemKind::Lodestar => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Lodestars.",
+                        "&6[SO]&r &cYou do not have permission to use Lodestars.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -805,45 +805,45 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                         .runtime
                         .service
                         .lock()
-                        .map(|s| s.warp_stone_remaining_cooldown(player_uuid, Runtime::now_epoch()))
+                        .map(|s| s.lodestar_remaining_cooldown(player_uuid, Runtime::now_epoch()))
                         .unwrap_or(0);
                     if rem > 0 {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &cYour Lodestar is recharging ({rem}s remaining)."),
+                            &format!("&6[SO]&r &cYour Lodestar is recharging ({rem}s remaining)."),
                         );
                         ev.cancelled = true;
                         let _ = event.set(ev);
                         return;
                     }
                 }
-                ui::open_waystone_menu(&self.runtime, &ev.player, None, None, true, false, 1).await;
+                ui::open_obelisk_menu(&self.runtime, &ev.player, None, None, true, false, 1).await;
                 ev.cancelled = true;
                 let _ = event.set(ev);
             }
-            TravelItemKind::WarpScroll => {
+            TravelItemKind::GildedEye => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Gilded Eyes.",
+                        "&6[SO]&r &cYou do not have permission to use Gilded Eyes.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
                     return;
                 }
-                ui::open_waystone_menu(&self.runtime, &ev.player, None, None, false, true, 1).await;
+                ui::open_obelisk_menu(&self.runtime, &ev.player, None, None, false, true, 1).await;
                 ev.cancelled = true;
                 let _ = event.set(ev);
             }
-            TravelItemKind::ReturnScroll => {
+            TravelItemKind::RecallShard => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Recall Shards.",
+                        "&6[SO]&r &cYou do not have permission to use Recall Shards.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -854,11 +854,11 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                     .service
                     .lock()
                     .ok()
-                    .and_then(|s| s.player_profile(player_uuid).and_then(|p| p.last_waystone));
+                    .and_then(|s| s.player_profile(player_uuid).and_then(|p| p.last_obelisk));
                 let Some(target_id) = last_ws else {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou have no recent Obelisk to return to yet.",
+                        "&6[SO]&r &cYou have no recent Obelisk to return to yet.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -870,26 +870,26 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                         &ev.player,
                         target_id,
                         false,
-                        self.runtime.scrolls_waive_xp(),
+                        self.runtime.activators_waive_xp(),
                     )
                     .await
                 {
-                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "return_scroll").await,
+                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "recall_shard").await,
                     Err(err) => Runtime::send_player(
                         &ev.player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
                 ev.cancelled = true;
                 let _ = event.set(ev);
             }
-            TravelItemKind::BoundScroll => {
+            TravelItemKind::BoundPearl => {
                 if !ev.player.has_permission(USE_PERM.to_owned()).await
                     && !self.runtime.is_manager(&ev.player).await
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission to use Bound Pearls.",
+                        "&6[SO]&r &cYou do not have permission to use Bound Pearls.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -898,7 +898,7 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                 let Some(target_id) = held_info.bound_id else {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &eThis Bound Pearl is unbound — sneak + right-click an Obelisk to bind it.",
+                        "&6[SO]&r &eThis Bound Pearl is unbound — sneak + right-click an Obelisk to bind it.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -910,20 +910,20 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
                         &ev.player,
                         target_id,
                         false,
-                        self.runtime.scrolls_waive_xp(),
+                        self.runtime.activators_waive_xp(),
                     )
                     .await
                 {
-                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "bound_scroll").await,
+                    Ok(()) => ui::consume_one_matching_hand_item(&ev.player, "bound_pearl").await,
                     Err(err) => Runtime::send_player(
                         &ev.player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
                 ev.cancelled = true;
                 let _ = event.set(ev);
             }
-            TravelItemKind::Waystone(_) | TravelItemKind::WarpPlate(_) => {}
+            TravelItemKind::Obelisk(_) | TravelItemKind::LinkPlate(_) => {}
         }
     }
 }
@@ -963,7 +963,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
         };
 
         // Block pressing Q / Ctrl+Q on a Crafting Table result slot when it matches a
-        // StonyWaystones recipe so players never accidentally drop an un-upgraded plain block.
+        // StonyObelisks recipe so players never accidentally drop an un-upgraded plain block.
         if ev.raw_slot == 0
             && matches!(ev.click_type, ClickType::Drop | ClickType::ControlDrop)
             && let Some(ref clicked) = ev.clicked_item
@@ -982,7 +982,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
                 {
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &7Left-click or Shift-click to craft StonyWaystones items.",
+                        "&6[SO]&r &7Left-click or Shift-click to craft StonyObelisks items.",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -995,7 +995,7 @@ impl EventHandler<InventoryClickEvent> for OnInventoryClick {
 /// Snapshot of plain (untagged) items in a player's main inventory + cursor.
 ///
 /// Checks the item's registry key FIRST and only calls `items::identify_item` for candidate
-/// StonyWaystones output materials, avoiding ~100 redundant async WIT calls per table open.
+/// StonyObelisks output materials, avoiding ~100 redundant async WIT calls per table open.
 async fn snapshot_plain_inventory(
     player: &Player,
 ) -> (HashMap<String, u32>, Vec<u32>, u32, String) {
@@ -1039,7 +1039,7 @@ async fn snapshot_plain_inventory(
 }
 
 /// Captures a baseline inventory snapshot whenever a player opens a Crafting Table so
-/// freshly crafted StonyWaystones outputs can have their stripped components restored.
+/// freshly crafted StonyObelisks outputs can have their stripped components restored.
 pub struct OnInventoryOpen {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -1115,7 +1115,7 @@ pub async fn reconcile_crafting_session(runtime: &Runtime, player: &Player) {
     }
 
     // Subtract newly gained plain output counts before computing `missing` so self-ingredient
-    // recipes (Paper -> Scroll, Lodestone -> Andesite, Amethyst -> Warp Stone, Mossy -> Mossy)
+    // recipes (Chiseled Top -> self-ingredient Obelisk, Pressure Plate -> Link Plate, Compass -> Lodestar, etc.)
     // match accurately.
     let mut effective_current = now_counts.clone();
     for (id, &gained) in &gained_plain {
@@ -1192,7 +1192,7 @@ pub async fn reconcile_crafting_session(runtime: &Runtime, player: &Player) {
     let upgraded_total = gained.saturating_sub(remaining);
     if upgraded_total > 0 {
         let max_stack = match spec.kind {
-            TravelItemKind::WarpStone => 1u32,
+            TravelItemKind::Lodestar => 1u32,
             _ => 64u32,
         };
         let mut left = upgraded_total;
@@ -1216,7 +1216,7 @@ pub async fn reconcile_crafting_session(runtime: &Runtime, player: &Player) {
 }
 
 /// Restores custom name, lore, enchantment glint, and PDC tags on freshly crafted
-/// StonyWaystones items (PumpkinMC `0.3.1+26.4.1-26.70` strips `DataComponent`s from
+/// StonyObelisks items (PumpkinMC `0.3.1+26.4.1-26.70` strips `DataComponent`s from
 /// `OwnedRecipeResult`).
 pub struct OnCraftItem {
     /// Shared runtime.
@@ -1339,10 +1339,10 @@ impl EventHandler<CraftItemEvent> for OnCraftItem {
                 if take == after_cursor_out {
                     let mut left = take;
                     let max_stack = match spec.kind {
-                        TravelItemKind::WarpScroll
-                        | TravelItemKind::ReturnScroll
-                        | TravelItemKind::BoundScroll => 64u32,
-                        TravelItemKind::WarpStone => 1u32,
+                        TravelItemKind::GildedEye
+                        | TravelItemKind::RecallShard
+                        | TravelItemKind::BoundPearl => 64u32,
+                        TravelItemKind::Lodestar => 1u32,
                         _ => 64u32,
                     };
                     let first = left.min(max_stack);
@@ -1449,7 +1449,7 @@ impl EventHandler<InventoryCloseEvent> for OnInventoryClose {
     async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
         let Ok(ev) = event.get() else { return };
         let player_uuid = Runtime::uuid_of(&ev.player);
-        // Reconcile any newly crafted plain StonyWaystones outputs synchronously before dropping
+        // Reconcile any newly crafted plain StonyObelisks outputs synchronously before dropping
         // the crafting session (handles Bedrock clients and Java fast-Esc closes).
         reconcile_crafting_session(&self.runtime, &ev.player).await;
         if let Ok(mut crafting) = self.runtime.crafting_sessions.lock() {
@@ -1494,7 +1494,7 @@ pub(crate) enum ShareOp {
     Remove(String),
 }
 
-/// Joins non-empty trimmed sign lines with a single space for Waystone renaming.
+/// Joins non-empty trimmed sign lines with a single space for Obelisk renaming.
 pub(crate) fn parse_sign_rename(lines: [&str; 4]) -> Option<String> {
     let joined = lines
         .into_iter()
@@ -1590,12 +1590,12 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
             SignPromptAction::Rename => match parse_sign_rename(lines) {
                 None => {
                     Runtime::send_actionbar(&ev.player, "");
-                    Runtime::send_player(&ev.player, "&6[SW]&r &7Rename cancelled.");
+                    Runtime::send_player(&ev.player, "&6[SO]&r &7Rename cancelled.");
                 }
                 Some(new_name) => {
                     let res = self.runtime.service.lock().ok().map(|mut svc| {
-                        svc.rename_waystone(
-                            prompt.waystone_id,
+                        svc.rename_obelisk(
+                            prompt.obelisk_id,
                             Some(player_uuid),
                             is_manager,
                             &new_name,
@@ -1603,22 +1603,22 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                     });
                     match res {
                         Some(Ok(ws)) => {
-                            ui::refresh_waystone_nameplate(&self.runtime, &ws).await;
-                            ui::refresh_plates_targeting_waystone(&self.runtime, ws.id).await;
+                            ui::refresh_obelisk_nameplate(&self.runtime, &ws).await;
+                            ui::refresh_plates_targeting_obelisk(&self.runtime, ws.id).await;
                             Runtime::send_actionbar(
                                 &ev.player,
                                 &format!("&aRenamed to &f{}", ws.name),
                             );
                             Runtime::send_player(
                                 &ev.player,
-                                &format!("&6[SW]&r &aRenamed Obelisk to &f{}&a.", ws.name),
+                                &format!("&6[SO]&r &aRenamed Obelisk to &f{}&a.", ws.name),
                             );
                         }
                         Some(Err(err)) => {
                             Runtime::send_actionbar(&ev.player, "");
                             Runtime::send_player(
                                 &ev.player,
-                                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                                &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                             );
                         }
                         None => Runtime::send_actionbar(&ev.player, ""),
@@ -1630,7 +1630,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                     Runtime::send_actionbar(&ev.player, "");
                     Runtime::send_player(
                         &ev.player,
-                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
+                        "&6[SO]&r &cYou do not have permission (requires stonyobelisks:edit.share).",
                     );
                     ev.cancelled = true;
                     let _ = event.set(ev);
@@ -1639,7 +1639,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                 let ops = parse_sign_share_tokens(lines);
                 if ops.is_empty() {
                     Runtime::send_actionbar(&ev.player, "");
-                    Runtime::send_player(&ev.player, "&6[SW]&r &7No share list changes were made.");
+                    Runtime::send_player(&ev.player, "&6[SO]&r &7No share list changes were made.");
                 } else {
                     let mut added = Vec::new();
                     let mut removed = Vec::new();
@@ -1649,7 +1649,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                             match op {
                                 ShareOp::Remove(name) => {
                                     match svc.share_remove(
-                                        prompt.waystone_id,
+                                        prompt.obelisk_id,
                                         Some(player_uuid),
                                         is_manager,
                                         &name,
@@ -1661,7 +1661,7 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                                 }
                                 ShareOp::Add(name) => {
                                     match svc.share_add(
-                                        prompt.waystone_id,
+                                        prompt.obelisk_id,
                                         Some(player_uuid),
                                         is_manager,
                                         &name,
@@ -1678,24 +1678,24 @@ impl EventHandler<PacketReceivedEvent> for OnPacketReceived {
                     if !added.is_empty() {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &aShared with: &f{}&a.", added.join(", ")),
+                            &format!("&6[SO]&r &aShared with: &f{}&a.", added.join(", ")),
                         );
                     }
                     if !removed.is_empty() {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &eUnshared: &f{}&e.", removed.join(", ")),
+                            &format!("&6[SO]&r &eUnshared: &f{}&e.", removed.join(", ")),
                         );
                     }
                     if let Some(err) = last_err {
                         Runtime::send_player(
                             &ev.player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                     } else if added.is_empty() && removed.is_empty() {
                         Runtime::send_player(
                             &ev.player,
-                            "&6[SW]&r &7No share list changes were made.",
+                            "&6[SO]&r &7No share list changes were made.",
                         );
                     }
                 }
@@ -1744,7 +1744,7 @@ impl EventHandler<EntityDamageEvent> for OnEntityDamage {
                     .and_then(|mut w| w.remove(&uuid))
                     .is_some();
                 if cancelled_warmup {
-                    Runtime::send_player(&player, "&6[SW]&r &cWarp cancelled — you took damage!");
+                    Runtime::send_player(&player, "&6[SO]&r &cWarp cancelled — you took damage!");
                 }
                 break;
             }
@@ -1752,8 +1752,8 @@ impl EventHandler<EntityDamageEvent> for OnEntityDamage {
     }
 }
 
-/// Sends a one-time recipe discovery message when a player picks up a core StonyWaystones ingredient
-/// (or a Waystone/Warp Plate base block while already carrying a tagged item).
+/// Sends a one-time recipe discovery message when a player picks up a core StonyObelisks ingredient
+/// (or an Obelisk/Link Plate base block while already carrying a tagged item).
 pub struct OnEntityPickupItem {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -1761,10 +1761,10 @@ pub struct OnEntityPickupItem {
 
 fn is_monument_or_plate_material(item_id: &str) -> bool {
     let q = qualify_item_id(item_id);
-    WaystoneVariant::ALL
+    ObeliskVariant::ALL
         .iter()
         .any(|v| v.item_material() == q || v.base_block() == q)
-        || WarpPlateVariant::ALL
+        || LinkPlateVariant::ALL
             .iter()
             .any(|v| v.item_material() == q || v.block_id() == q)
 }
@@ -1832,13 +1832,13 @@ impl EventHandler<EntityPickupItemEvent> for OnEntityPickupItem {
             );
             Runtime::send_player(
                 &player,
-                "&6[SW]&r &aNew StonyWaystones recipes discovered! &7Craft them in a Crafting Table or run &b/sws recipes&7 to view every recipe.",
+                "&6[SO]&r &aNew StonyObelisks recipes discovered! &7Craft them in a Crafting Table or run &b/so recipes&7 to view every recipe.",
             );
         }
     }
 }
 
-/// Cancels stand-still warmups on movement and triggers linked Warp Plates when stepped on.
+/// Cancels stand-still warmups on movement and triggers linked Link Plates when stepped on.
 pub struct OnPlayerMove {
     /// Shared runtime.
     pub runtime: Arc<Runtime>,
@@ -1871,7 +1871,7 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
             }
         };
         if moved_warmup {
-            Runtime::send_player(&ev.player, "&6[SW]&r &cWarp cancelled — you moved!");
+            Runtime::send_player(&ev.player, "&6[SO]&r &cWarp cancelled — you moved!");
         }
 
         let world_key = monument::world_key(&ev.player.get_world());
@@ -1887,9 +1887,9 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
                 return;
             };
             let target = svc
-                .warp_plate_at(&feet_coord)
-                .and_then(|p| p.target_waystone);
-            (target, svc.config().travel.warp_plate_cooldown_seconds)
+                .link_plate_at(&feet_coord)
+                .and_then(|p| p.target_obelisk);
+            (target, svc.config().travel.link_plate_cooldown_seconds)
         };
 
         let Some(target_id) = plate_target else {
@@ -1925,7 +1925,7 @@ impl EventHandler<PlayerMoveEvent> for OnPlayerMove {
                 &ev.player,
                 target_id,
                 false,
-                !self.runtime.warp_plates_cost_xp(),
+                !self.runtime.link_plates_cost_xp(),
             )
             .await
         {

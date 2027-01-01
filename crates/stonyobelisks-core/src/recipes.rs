@@ -4,15 +4,15 @@
 //! enchantment glint, and PDC tags) when registering custom plugin recipes via
 //! `OwnedRecipeResult { item_id, count }`. This module matches the exact ingredient delta
 //! removed from a player's inventory while using a Crafting Table so the adapter can upgrade
-//! freshly crafted plain output items into their full StonyWaystones items with zero false
+//! freshly crafted plain output items into their full StonyObelisks items with zero false
 //! positives against vanilla recipes.
 
 use std::collections::HashMap;
 
 use crate::config::RecipesConfig;
-use crate::model::{TravelItemKind, WarpPlateVariant, WaystoneVariant};
+use crate::model::{LinkPlateVariant, ObeliskVariant, TravelItemKind};
 
-/// A matched StonyWaystones crafting recipe and its exact per-craft ingredient costs.
+/// A matched StonyObelisks crafting recipe and its exact per-craft ingredient costs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CraftedRecipeSpec {
     /// Custom travel or monument item to produce.
@@ -37,7 +37,7 @@ pub fn qualify_item_id(id: &str) -> String {
 }
 
 /// Returns `true` if `output_item_id` is one of the vanilla base items produced by any
-/// StonyWaystones recipe (plus legacy pre-retheme materials still present in old worlds).
+/// StonyObelisks recipe (plus legacy pre-retheme materials still present in old worlds).
 #[must_use]
 pub fn is_candidate_output(output_item_id: &str) -> bool {
     let out = qualify_item_id(output_item_id);
@@ -49,10 +49,8 @@ pub fn is_candidate_output(output_item_id: &str) -> bool {
             | "minecraft:compass"
             | "minecraft:paper"
             | "minecraft:lodestone"
-    ) || WaystoneVariant::ALL
-        .iter()
-        .any(|v| v.item_material() == out)
-        || WarpPlateVariant::ALL
+    ) || ObeliskVariant::ALL.iter().any(|v| v.item_material() == out)
+        || LinkPlateVariant::ALL
             .iter()
             .any(|v| v.item_material() == out)
 }
@@ -63,7 +61,7 @@ fn has_all(missing: &HashMap<String, u32>, reqs: &[(&str, u32)]) -> bool {
 }
 
 /// Matches a `CraftItemEvent` base output ID plus the plain ingredients missing from the
-/// player's inventory (moved into the Crafting Table grid) against all enabled StonyWaystones
+/// player's inventory (moved into the Crafting Table grid) against all enabled StonyObelisks
 /// crafting recipes.
 ///
 /// Returns `None` for vanilla recipes (such as vanilla Eye of Ender, vanilla Compass, or
@@ -76,7 +74,7 @@ pub fn match_crafted_recipe(
 ) -> Option<CraftedRecipeSpec> {
     let out = qualify_item_id(output_item_id);
     match out.as_str() {
-        "minecraft:compass" if cfg.enable_warp_stone => {
+        "minecraft:compass" if cfg.enable_lodestar => {
             let reqs = [
                 ("minecraft:gold_ingot", 4),
                 ("minecraft:amethyst_shard", 2),
@@ -86,7 +84,7 @@ pub fn match_crafted_recipe(
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::WarpStone,
+                    kind: TravelItemKind::Lodestar,
                     base_item_id: "minecraft:compass",
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
@@ -94,7 +92,7 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        "minecraft:ender_eye" if cfg.enable_scrolls => {
+        "minecraft:ender_eye" if cfg.enable_activators => {
             let reqs = [
                 ("minecraft:gold_ingot", 4),
                 ("minecraft:lapis_lazuli", 4),
@@ -102,7 +100,7 @@ pub fn match_crafted_recipe(
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::WarpScroll,
+                    kind: TravelItemKind::GildedEye,
                     base_item_id: "minecraft:ender_eye",
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
@@ -110,14 +108,14 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        "minecraft:amethyst_shard" if cfg.enable_scrolls => {
+        "minecraft:amethyst_shard" if cfg.enable_activators => {
             let reqs = [
                 ("minecraft:amethyst_shard", 4),
                 ("minecraft:ender_pearl", 1),
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::ReturnScroll,
+                    kind: TravelItemKind::RecallShard,
                     base_item_id: "minecraft:amethyst_shard",
                     yield_count: 2,
                     ingredients: reqs.to_vec(),
@@ -125,11 +123,11 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        "minecraft:ender_pearl" if cfg.enable_scrolls => {
+        "minecraft:ender_pearl" if cfg.enable_activators => {
             let reqs = [("minecraft:copper_ingot", 4), ("minecraft:ender_pearl", 1)];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::BoundScroll,
+                    kind: TravelItemKind::BoundPearl,
                     base_item_id: "minecraft:ender_pearl",
                     yield_count: 2,
                     ingredients: reqs.to_vec(),
@@ -137,12 +135,10 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        out if cfg.enable_waystone_recipes
-            && WaystoneVariant::ALL
-                .iter()
-                .any(|v| v.item_material() == out) =>
+        out if cfg.enable_obelisk_recipes
+            && ObeliskVariant::ALL.iter().any(|v| v.item_material() == out) =>
         {
-            let variant = WaystoneVariant::ALL
+            let variant = ObeliskVariant::ALL
                 .into_iter()
                 .find(|v| v.item_material() == out)?;
             let reqs = [
@@ -154,7 +150,7 @@ pub fn match_crafted_recipe(
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::Waystone(variant),
+                    kind: TravelItemKind::Obelisk(variant),
                     base_item_id: variant.item_material(),
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
@@ -162,12 +158,12 @@ pub fn match_crafted_recipe(
             }
             None
         }
-        out if cfg.enable_warp_plates
-            && WarpPlateVariant::ALL
+        out if cfg.enable_link_plates
+            && LinkPlateVariant::ALL
                 .iter()
                 .any(|v| v.item_material() == out) =>
         {
-            let variant = WarpPlateVariant::ALL
+            let variant = LinkPlateVariant::ALL
                 .into_iter()
                 .find(|v| v.item_material() == out)?;
             let reqs = [
@@ -177,7 +173,7 @@ pub fn match_crafted_recipe(
             ];
             if has_all(missing_from_inventory, &reqs) {
                 return Some(CraftedRecipeSpec {
-                    kind: TravelItemKind::WarpPlate(variant),
+                    kind: TravelItemKind::LinkPlate(variant),
                     base_item_id: variant.item_material(),
                     yield_count: 1,
                     ingredients: reqs.to_vec(),
@@ -189,7 +185,7 @@ pub fn match_crafted_recipe(
     }
 }
 
-/// Returns `true` if picking up `item_id` should trigger the one-time StonyWaystones recipe
+/// Returns `true` if picking up `item_id` should trigger the one-time StonyObelisks recipe
 /// discovery notification for a player who hasn't discovered them yet.
 #[must_use]
 pub fn is_discovery_trigger_item(item_id: &str) -> bool {
@@ -303,7 +299,7 @@ mod tests {
     #[test]
     fn matches_all_20_obelisk_variants() {
         let cfg = RecipesConfig::default();
-        for variant in WaystoneVariant::ALL {
+        for variant in ObeliskVariant::ALL {
             assert!(
                 is_candidate_output(variant.item_material()),
                 "missing candidate output for {variant:?}: {}",
@@ -318,10 +314,10 @@ mod tests {
             ]);
             let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
                 .unwrap_or_else(|| panic!("variant recipe should match for {variant:?}"));
-            assert_eq!(spec.kind, TravelItemKind::Waystone(variant));
+            assert_eq!(spec.kind, TravelItemKind::Obelisk(variant));
             assert_eq!(spec.base_item_id, variant.item_material());
             assert_eq!(spec.yield_count, 1);
-            if variant != WaystoneVariant::StoneBrick {
+            if variant != ObeliskVariant::StoneBrick {
                 assert!(
                     match_crafted_recipe("minecraft:chiseled_stone_bricks", &missing, &cfg)
                         .is_none()
@@ -346,7 +342,7 @@ mod tests {
             &cfg,
         )
         .expect("lodestar");
-        assert_eq!(lodestar.kind, TravelItemKind::WarpStone);
+        assert_eq!(lodestar.kind, TravelItemKind::Lodestar);
         assert_eq!(lodestar.yield_count, 1);
 
         let gilded = match_crafted_recipe(
@@ -359,7 +355,7 @@ mod tests {
             &cfg,
         )
         .expect("gilded eye");
-        assert_eq!(gilded.kind, TravelItemKind::WarpScroll);
+        assert_eq!(gilded.kind, TravelItemKind::GildedEye);
         assert_eq!(gilded.yield_count, 1);
 
         let recall = match_crafted_recipe(
@@ -371,7 +367,7 @@ mod tests {
             &cfg,
         )
         .expect("recall shard");
-        assert_eq!(recall.kind, TravelItemKind::ReturnScroll);
+        assert_eq!(recall.kind, TravelItemKind::RecallShard);
         assert_eq!(recall.yield_count, 2);
 
         let bound = match_crafted_recipe(
@@ -380,7 +376,7 @@ mod tests {
             &cfg,
         )
         .expect("bound pearl");
-        assert_eq!(bound.kind, TravelItemKind::BoundScroll);
+        assert_eq!(bound.kind, TravelItemKind::BoundPearl);
         assert_eq!(bound.yield_count, 2);
 
         let plate = match_crafted_recipe(
@@ -395,7 +391,7 @@ mod tests {
         .expect("link plate");
         assert_eq!(
             plate.kind,
-            TravelItemKind::WarpPlate(WarpPlateVariant::Blackstone)
+            TravelItemKind::LinkPlate(LinkPlateVariant::Blackstone)
         );
         assert_eq!(plate.yield_count, 1);
     }
@@ -403,7 +399,7 @@ mod tests {
     #[test]
     fn matches_all_17_link_plate_variants() {
         let cfg = RecipesConfig::default();
-        for variant in WarpPlateVariant::ALL {
+        for variant in LinkPlateVariant::ALL {
             assert!(
                 is_candidate_output(variant.item_material()),
                 "missing candidate output for {variant:?}: {}",
@@ -416,7 +412,7 @@ mod tests {
             ]);
             let spec = match_crafted_recipe(variant.item_material(), &missing, &cfg)
                 .unwrap_or_else(|| panic!("link plate recipe should match for {variant:?}"));
-            assert_eq!(spec.kind, TravelItemKind::WarpPlate(variant));
+            assert_eq!(spec.kind, TravelItemKind::LinkPlate(variant));
             assert_eq!(spec.base_item_id, variant.item_material());
             assert_eq!(spec.yield_count, 1);
 
@@ -429,7 +425,7 @@ mod tests {
                 )
                 .is_none()
             );
-            if variant != WarpPlateVariant::Blackstone {
+            if variant != LinkPlateVariant::Blackstone {
                 assert!(
                     match_crafted_recipe(
                         "minecraft:polished_blackstone_pressure_plate",
@@ -539,7 +535,7 @@ mod tests {
         assert!(
             match_crafted_recipe("paper", &delta(&[("minecraft:sugar_cane", 3)]), &cfg).is_none()
         );
-        for variant in WarpPlateVariant::ALL {
+        for variant in LinkPlateVariant::ALL {
             assert!(
                 match_crafted_recipe(
                     variant.item_material(),
@@ -571,10 +567,10 @@ mod tests {
     #[test]
     fn respects_disabled_config_flags() {
         let cfg = RecipesConfig {
-            enable_waystone_recipes: false,
-            enable_warp_stone: false,
-            enable_scrolls: false,
-            enable_warp_plates: false,
+            enable_obelisk_recipes: false,
+            enable_lodestar: false,
+            enable_activators: false,
+            enable_link_plates: false,
         };
 
         for (out, missing) in [
@@ -647,7 +643,7 @@ mod tests {
             .expect("stacked craft");
         assert_eq!(
             spec.kind,
-            TravelItemKind::Waystone(WaystoneVariant::Sandstone)
+            TravelItemKind::Obelisk(ObeliskVariant::Sandstone)
         );
     }
 
@@ -717,10 +713,7 @@ mod tests {
         let missing_1 = compute_missing_items(&baseline, &after_grid_1);
         let spec_1 = match_crafted_recipe("minecraft:waxed_chiseled_copper", &missing_1, &cfg)
             .expect("copper obelisk");
-        assert_eq!(
-            spec_1.kind,
-            TravelItemKind::Waystone(WaystoneVariant::Copper)
-        );
+        assert_eq!(spec_1.kind, TravelItemKind::Obelisk(ObeliskVariant::Copper));
         deduct_ingredients(&mut baseline, &spec_1, 1);
 
         // Craft #2: Tuff Obelisk right afterward in the same open Crafting Table.
@@ -728,7 +721,7 @@ mod tests {
         let missing_2 = compute_missing_items(&baseline, &after_grid_2);
         let spec_2 = match_crafted_recipe("minecraft:chiseled_tuff_bricks", &missing_2, &cfg)
             .expect("tuff obelisk");
-        assert_eq!(spec_2.kind, TravelItemKind::Waystone(WaystoneVariant::Tuff));
+        assert_eq!(spec_2.kind, TravelItemKind::Obelisk(ObeliskVariant::Tuff));
         deduct_ingredients(&mut baseline, &spec_2, 1);
 
         assert_eq!(baseline.get("minecraft:ender_pearl").copied(), Some(0));
@@ -754,7 +747,7 @@ mod tests {
         let gained = delta(&[("minecraft:waxed_chiseled_copper", 2)]);
         let (spec, crafts) =
             reconcile_crafted_output(&baseline, &current, &gained, &cfg).expect("2x copper");
-        assert_eq!(spec.kind, TravelItemKind::Waystone(WaystoneVariant::Copper));
+        assert_eq!(spec.kind, TravelItemKind::Obelisk(ObeliskVariant::Copper));
         assert_eq!(crafts, 2);
         deduct_ingredients(&mut baseline, &spec, crafts);
         for key in [
@@ -784,7 +777,7 @@ mod tests {
         let (spec, crafts) =
             reconcile_crafted_output(&gilded_baseline, &gilded_current, &gilded_gained, &cfg)
                 .expect("bedrock gilded eye");
-        assert_eq!(spec.kind, TravelItemKind::WarpScroll);
+        assert_eq!(spec.kind, TravelItemKind::GildedEye);
         assert_eq!(crafts, 1);
 
         // Bedrock Recall Shard (yield 2).
@@ -796,7 +789,7 @@ mod tests {
         let (spec, crafts) =
             reconcile_crafted_output(&recall_baseline, &delta(&[]), &recall_gained, &cfg)
                 .expect("bedrock recall shard");
-        assert_eq!(spec.kind, TravelItemKind::ReturnScroll);
+        assert_eq!(spec.kind, TravelItemKind::RecallShard);
         assert_eq!(crafts, 1);
 
         // Bound Pearl (yield 2).
@@ -805,7 +798,7 @@ mod tests {
         let (spec, crafts) =
             reconcile_crafted_output(&bound_baseline, &delta(&[]), &bound_gained, &cfg)
                 .expect("bedrock bound pearl");
-        assert_eq!(spec.kind, TravelItemKind::BoundScroll);
+        assert_eq!(spec.kind, TravelItemKind::BoundPearl);
         assert_eq!(crafts, 1);
 
         // Vanilla stone pressure plate (2x stone -> 1x stone_pressure_plate) must NOT match.

@@ -1,4 +1,4 @@
-//! Core data structures for Waystones, Warp Plates, Travel Items, and Player Profiles.
+//! Core data structures for Obelisks, Link Plates, Travel Items, and Player Profiles.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,15 +16,14 @@ const fn default_true() -> bool {
     true
 }
 
-/// Maximum length of a waystone or warp plate name.
+/// Maximum length of a obelisk or link plate name.
 pub const MAX_NAME_LEN: usize = 36;
 
 /// Architectural monument material styles crafted by players.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WaystoneVariant {
+pub enum ObeliskVariant {
     /// Stone brick obelisk.
-    #[serde(alias = "andesite")]
     StoneBrick,
     /// Overgrown mossy ruins obelisk.
     Mossy,
@@ -66,7 +65,7 @@ pub enum WaystoneVariant {
     End,
 }
 
-impl WaystoneVariant {
+impl ObeliskVariant {
     /// All supported variants in deterministic display order.
     pub const ALL: [Self; 20] = [
         Self::StoneBrick,
@@ -206,19 +205,19 @@ impl WaystoneVariant {
     }
 }
 
-impl fmt::Display for WaystoneVariant {
+impl fmt::Display for ObeliskVariant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.key())
     }
 }
 
-impl FromStr for WaystoneVariant {
+impl FromStr for ObeliskVariant {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
         let norm = s.trim().to_ascii_lowercase().replace('-', "_");
         match norm.as_str() {
-            "stone" | "stone_brick" | "stone_bricks" | "andesite" => Ok(Self::StoneBrick),
+            "stone" | "stone_brick" | "stone_bricks" => Ok(Self::StoneBrick),
             "mossy" | "mossy_stone" | "mossy_ruins" => Ok(Self::Mossy),
             "deepslate" => Ok(Self::Deepslate),
             "tuff" => Ok(Self::Tuff),
@@ -249,7 +248,7 @@ impl FromStr for WaystoneVariant {
 /// Pressure-plate material styles for craftable Link Plates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WarpPlateVariant {
+pub enum LinkPlateVariant {
     /// Polished blackstone pressure plate.
     #[default]
     Blackstone,
@@ -287,7 +286,7 @@ pub enum WarpPlateVariant {
     Warped,
 }
 
-impl WarpPlateVariant {
+impl LinkPlateVariant {
     /// All supported Link Plate variants in deterministic display order.
     pub const ALL: [Self; 17] = [
         Self::Stone,
@@ -388,13 +387,13 @@ impl WarpPlateVariant {
     }
 }
 
-impl fmt::Display for WarpPlateVariant {
+impl fmt::Display for LinkPlateVariant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.key())
     }
 }
 
-impl FromStr for WarpPlateVariant {
+impl FromStr for LinkPlateVariant {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
@@ -418,18 +417,18 @@ impl FromStr for WarpPlateVariant {
             "crimson" => Ok(Self::Crimson),
             "warped" => Ok(Self::Warped),
             _ => Err(Error::UnknownIdentifier {
-                kind: "warp_plate_variant",
+                kind: "link_plate_variant",
                 value: s.to_owned(),
             }),
         }
     }
 }
 
-/// Who can see and warp to a Waystone.
+/// Who can see and warp to an Obelisk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
-    /// Visible only to players who have interacted with this waystone (plus owner & managers).
+    /// Visible only to players who have interacted with this obelisk (plus owner & managers).
     #[default]
     Discoverable,
     /// Globally visible to every player on the server.
@@ -556,11 +555,11 @@ impl BlockCoord {
 pub struct DimensionPos {
     /// Base block coordinate.
     pub coord: BlockCoord,
-    /// Placement or arrival yaw in degrees. Waystones use the placer's look yaw to pick the arrival side.
+    /// Placement or arrival yaw in degrees. Obelisks use the placer's look yaw to pick the arrival side.
     pub yaw: f32,
 }
 
-/// Horizontal offsets around a Waystone in clockwise order, starting due north (`z - 1`).
+/// Horizontal offsets around an Obelisk in clockwise order, starting due north (`z - 1`).
 const LANDING_RING: [(i32, i32); 8] = [
     (0, -1),
     (1, -1),
@@ -572,11 +571,11 @@ const LANDING_RING: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
-/// Returns the eight horizontal landing offsets around a Waystone ordered for the placer's yaw.
+/// Returns the eight horizontal landing offsets around an Obelisk ordered for the placer's yaw.
 ///
 /// Minecraft yaw `0°` looks south, `90°` west, `180°` north, and `-90°`/`270°` east. The placer
 /// stood on the side opposite their look direction, so yaw `180°` (looking north) starts with
-/// `(0, 1)` — the south side of the Waystone. Remaining offsets fan out toward adjacent sides.
+/// `(0, 1)` — the south side of the Obelisk. Remaining offsets fan out toward adjacent sides.
 #[must_use]
 pub fn landing_offsets_for_yaw(yaw: f32) -> [(i32, i32); 8] {
     let yaw = if yaw.is_finite() { yaw } else { 0.0 };
@@ -601,18 +600,18 @@ impl DimensionPos {
     }
 }
 
-/// A placed 2-block-tall Waystone monument in the world.
+/// A placed 2-block-tall Obelisk monument in the world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Waystone {
+pub struct Obelisk {
     /// Unique stable identifier.
     pub id: Uuid,
     /// Display name shown in GUIs, commands, and floating nameplates.
     pub name: String,
     /// Architectural stone style.
-    pub variant: WaystoneVariant,
+    pub variant: ObeliskVariant,
     /// Base block location (`top` block occupies `coord.above()`).
     pub pos: DimensionPos,
-    /// Item registry key rendered as this waystone's GUI icon (e.g. pedestal block underneath).
+    /// Item registry key rendered as this obelisk's GUI icon (e.g. pedestal block underneath).
     pub icon_item: String,
     /// Owner UUID (`None` for console/server-placed public monuments).
     pub owner_uuid: Option<Uuid>,
@@ -622,23 +621,23 @@ pub struct Waystone {
     pub visibility: Visibility,
     /// Whether non-owners and explosions are blocked from breaking this monument.
     pub protected: bool,
-    /// Case-preserving player names allowed to see & use a `Private` waystone.
+    /// Case-preserving player names allowed to see & use a `Private` obelisk.
     #[serde(default)]
     pub shared_with: Vec<String>,
     /// Unix epoch seconds when created.
     pub created_at: i64,
-    /// Whether this waystone displays its floating `TextDisplay` hologram (when enabled globally).
+    /// Whether this obelisk displays its floating `TextDisplay` hologram (when enabled globally).
     #[serde(default = "default_true")]
     pub show_hologram: bool,
     /// UUID of the spawned `TextDisplay` nameplate entity, if active.
     #[serde(default)]
     pub nameplate_entity_uuid: Option<Uuid>,
-    /// Total number of completed teleports to this waystone.
+    /// Total number of completed teleports to this obelisk.
     #[serde(default)]
     pub uses: u64,
 }
 
-impl Waystone {
+impl Obelisk {
     /// Returns true if `coord` matches either the lower base block or upper crown block.
     #[must_use]
     pub fn occupies(&self, coord: &BlockCoord) -> bool {
@@ -646,25 +645,25 @@ impl Waystone {
     }
 }
 
-/// A step-on Warp Plate linked to a destination Waystone (or another Warp Plate).
+/// A step-on Link Plate linked to a destination Obelisk (or another Link Plate).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WarpPlate {
+pub struct LinkPlate {
     /// Unique identifier.
     pub id: Uuid,
     /// Label for this plate.
     pub name: String,
     /// Pressure plate material variant (defaults to `Blackstone` for legacy stores).
     #[serde(default)]
-    pub variant: WarpPlateVariant,
+    pub variant: LinkPlateVariant,
     /// Plate block location.
     pub pos: DimensionPos,
     /// Owner UUID.
     pub owner_uuid: Option<Uuid>,
     /// Owner display name.
     pub owner_name: String,
-    /// Linked target Waystone UUID (if paired).
+    /// Linked target Obelisk UUID (if paired).
     #[serde(default)]
-    pub target_waystone: Option<Uuid>,
+    pub target_obelisk: Option<Uuid>,
     /// Protection flag.
     pub protected: bool,
     /// Whether this plate displays its floating `TextDisplay` hologram (when enabled globally).
@@ -684,28 +683,28 @@ pub struct PlayerProfile {
     pub uuid: Uuid,
     /// Last seen username.
     pub username: String,
-    /// Waystones discovered by interacting with them.
+    /// Obelisks discovered by interacting with them.
     #[serde(default)]
     pub discovered: Vec<Uuid>,
-    /// Waystones hidden from this player's GUI list (still discovered).
+    /// Obelisks hidden from this player's GUI list (still discovered).
     #[serde(default)]
     pub hidden: Vec<Uuid>,
-    /// Waystones pinned to the top of this player's list.
+    /// Obelisks pinned to the top of this player's list.
     #[serde(default)]
     pub pinned: Vec<Uuid>,
     /// Optional explicit user ordering (IDs listed here sort in this exact order).
     #[serde(default)]
     pub custom_order: Vec<Uuid>,
-    /// Most recently visited or activated waystone (used by Return Scrolls).
+    /// Most recently visited or activated obelisk (used by Recall Shards).
     #[serde(default)]
-    pub last_waystone: Option<Uuid>,
+    pub last_obelisk: Option<Uuid>,
     /// Unix epoch seconds of last completed warp.
     #[serde(default)]
     pub last_warp_at: i64,
-    /// Unix epoch seconds until which the player's Warp Stone is on cooldown.
+    /// Unix epoch seconds until which the player's Lodestar is on cooldown.
     #[serde(default)]
-    pub warp_stone_cooldown_until: i64,
-    /// Whether this player has already seen the one-time StonyWaystones recipe discovery hint.
+    pub lodestar_cooldown_until: i64,
+    /// Whether this player has already seen the one-time StonyObelisks recipe discovery hint.
     #[serde(default)]
     pub recipes_discovered: bool,
 }
@@ -721,42 +720,42 @@ impl PlayerProfile {
             hidden: Vec::new(),
             pinned: Vec::new(),
             custom_order: Vec::new(),
-            last_waystone: None,
+            last_obelisk: None,
             last_warp_at: 0,
-            warp_stone_cooldown_until: 0,
+            lodestar_cooldown_until: 0,
             recipes_discovered: false,
         }
     }
 }
 
-/// Special travel and monument items managed by StonyWaystones.
+/// Special travel and monument items managed by StonyObelisks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TravelItemKind {
     /// Craftable obelisk monument item of a specific block variant.
-    Waystone(WaystoneVariant),
+    Obelisk(ObeliskVariant),
     /// Reusable Lodestar that opens the Obelisks GUI anywhere (on cooldown).
-    WarpStone,
+    Lodestar,
     /// Single-use Gilded Eye that opens the Obelisks GUI anywhere (no XP cost).
-    WarpScroll,
+    GildedEye,
     /// Single-use Recall Shard that warps directly to the player's last used Obelisk.
-    ReturnScroll,
+    RecallShard,
     /// Single-use Bound Pearl that binds to a specific Obelisk (sneak-right-click) and warps there.
-    BoundScroll,
+    BoundPearl,
     /// Craftable pressure-plate Link Plate that teleports anyone who steps on it to a linked Obelisk.
-    WarpPlate(WarpPlateVariant),
+    LinkPlate(LinkPlateVariant),
 }
 
 impl TravelItemKind {
-    /// Machine identifier stored in item PDC `stonywaystones:kind`.
+    /// Machine identifier stored in item PDC `stonyobelisks:kind`.
     #[must_use]
     pub const fn pdc_kind(self) -> &'static str {
         match self {
-            Self::Waystone(_) => "waystone",
-            Self::WarpStone => "warp_stone",
-            Self::WarpScroll => "warp_scroll",
-            Self::ReturnScroll => "return_scroll",
-            Self::BoundScroll => "bound_scroll",
-            Self::WarpPlate(_) => "warp_plate",
+            Self::Obelisk(_) => "obelisk",
+            Self::Lodestar => "lodestar",
+            Self::GildedEye => "gilded_eye",
+            Self::RecallShard => "recall_shard",
+            Self::BoundPearl => "bound_pearl",
+            Self::LinkPlate(_) => "link_plate",
         }
     }
 
@@ -764,37 +763,36 @@ impl TravelItemKind {
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Waystone(_) => "Obelisk",
-            Self::WarpStone => "Lodestar",
-            Self::WarpScroll => "Gilded Eye",
-            Self::ReturnScroll => "Recall Shard",
-            Self::BoundScroll => "Bound Pearl",
-            Self::WarpPlate(_) => "Link Plate",
+            Self::Obelisk(_) => "Obelisk",
+            Self::Lodestar => "Lodestar",
+            Self::GildedEye => "Gilded Eye",
+            Self::RecallShard => "Recall Shard",
+            Self::BoundPearl => "Bound Pearl",
+            Self::LinkPlate(_) => "Link Plate",
         }
     }
 
-    /// Parses a CLI item type (`waystone`/`obelisk`, `lodestar`/`warp_stone`,
-    /// `gilded_eye`/`warp_scroll`, `recall_shard`/`return_scroll`,
-    /// `bound_pearl`/`bound_scroll`, `link_plate`/`warp_plate`).
+    /// Parses a CLI item type (`obelisk`, `lodestar`, `gilded_eye`, `recall_shard`,
+    /// `bound_pearl`, `link_plate`).
     pub fn parse_cli(item: &str, variant: Option<&str>) -> Result<Self> {
         match item.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "waystone" | "obelisk" | "stone" => {
+            "obelisk" | "stone" => {
                 let v = match variant {
-                    Some(raw) if !raw.trim().is_empty() => raw.parse::<WaystoneVariant>()?,
-                    _ => WaystoneVariant::StoneBrick,
+                    Some(raw) if !raw.trim().is_empty() => raw.parse::<ObeliskVariant>()?,
+                    _ => ObeliskVariant::StoneBrick,
                 };
-                Ok(Self::Waystone(v))
+                Ok(Self::Obelisk(v))
             }
-            "warp_stone" | "warpstone" | "lodestar" => Ok(Self::WarpStone),
-            "warp_scroll" | "warpscroll" | "gilded_eye" | "gilded" => Ok(Self::WarpScroll),
-            "return_scroll" | "returnscroll" | "recall_shard" | "recall" => Ok(Self::ReturnScroll),
-            "bound_scroll" | "boundscroll" | "bound_pearl" | "bound" => Ok(Self::BoundScroll),
-            "warp_plate" | "warpplate" | "link_plate" | "linkplate" => {
+            "lodestar" => Ok(Self::Lodestar),
+            "gilded_eye" | "gilded" => Ok(Self::GildedEye),
+            "recall_shard" | "recall" => Ok(Self::RecallShard),
+            "bound_pearl" | "bound" => Ok(Self::BoundPearl),
+            "link_plate" | "linkplate" => {
                 let v = match variant {
-                    Some(raw) if !raw.trim().is_empty() => raw.parse::<WarpPlateVariant>()?,
-                    _ => WarpPlateVariant::Blackstone,
+                    Some(raw) if !raw.trim().is_empty() => raw.parse::<LinkPlateVariant>()?,
+                    _ => LinkPlateVariant::Blackstone,
                 };
-                Ok(Self::WarpPlate(v))
+                Ok(Self::LinkPlate(v))
             }
             other => Err(Error::UnknownIdentifier {
                 kind: "item",
@@ -804,22 +802,22 @@ impl TravelItemKind {
     }
 }
 
-/// Complete serialized database snapshot written atomically to `waystones.json`.
+/// Complete serialized database snapshot written atomically to `obelisks.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoreSnapshot {
     /// Schema format version (`SCHEMA_VERSION`).
     pub schema_version: u32,
     /// Monotonic revision incremented on every mutation.
     pub revision: u64,
-    /// Monotonic counter for auto-generated Waystone names (prevents collisions after breaking).
+    /// Monotonic counter for auto-generated Obelisk names (prevents collisions after breaking).
     #[serde(default)]
     pub next_auto_index: u64,
-    /// Placed waystones keyed by UUID string for stable JSON diffs.
+    /// Placed obelisks keyed by UUID string for stable JSON diffs.
     #[serde(default)]
-    pub waystones: BTreeMap<Uuid, Waystone>,
-    /// Placed warp plates keyed by UUID.
+    pub obelisks: BTreeMap<Uuid, Obelisk>,
+    /// Placed link plates keyed by UUID.
     #[serde(default)]
-    pub warp_plates: BTreeMap<Uuid, WarpPlate>,
+    pub link_plates: BTreeMap<Uuid, LinkPlate>,
     /// Player discovery/preference profiles keyed by UUID.
     #[serde(default)]
     pub players: BTreeMap<Uuid, PlayerProfile>,
@@ -831,14 +829,14 @@ impl Default for StoreSnapshot {
             schema_version: SCHEMA_VERSION,
             revision: 0,
             next_auto_index: 0,
-            waystones: BTreeMap::new(),
-            warp_plates: BTreeMap::new(),
+            obelisks: BTreeMap::new(),
+            link_plates: BTreeMap::new(),
             players: BTreeMap::new(),
         }
     }
 }
 
-/// Validates and trims a Waystone or Warp Plate display name.
+/// Validates and trims an Obelisk or Link Plate display name.
 pub fn sanitize_name(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -880,7 +878,7 @@ mod tests {
 
     #[test]
     fn landing_side_is_opposite_the_placer_look_direction() {
-        // Looking north (yaw 180) means the placer stood south (+z) of the Waystone.
+        // Looking north (yaw 180) means the placer stood south (+z) of the Obelisk.
         assert_eq!(landing_offsets_for_yaw(180.0)[0], (0, 1));
         // Looking south (yaw 0) means the placer stood north (-z).
         assert_eq!(landing_offsets_for_yaw(0.0)[0], (0, -1));
@@ -908,14 +906,14 @@ mod tests {
 
     #[test]
     fn obelisk_variants_have_unique_keys_and_vanilla_icons() {
-        use super::WaystoneVariant;
+        use super::ObeliskVariant;
         use std::collections::HashSet;
 
-        assert_eq!(WaystoneVariant::ALL.len(), 20);
+        assert_eq!(ObeliskVariant::ALL.len(), 20);
         let mut keys = HashSet::new();
         let mut base_blocks = HashSet::new();
         let mut top_blocks = HashSet::new();
-        for variant in WaystoneVariant::ALL {
+        for variant in ObeliskVariant::ALL {
             assert!(
                 keys.insert(variant.key()),
                 "duplicate key {}",
@@ -937,12 +935,12 @@ mod tests {
 
     #[test]
     fn link_plate_variants_cover_all_17_vanilla_plates() {
-        use super::WarpPlateVariant;
+        use super::LinkPlateVariant;
         use std::collections::HashSet;
 
-        assert_eq!(WarpPlateVariant::ALL.len(), 17);
+        assert_eq!(LinkPlateVariant::ALL.len(), 17);
         let mut keys = HashSet::new();
-        let plates: HashSet<&str> = WarpPlateVariant::ALL
+        let plates: HashSet<&str> = LinkPlateVariant::ALL
             .into_iter()
             .map(|variant| {
                 assert!(
@@ -955,19 +953,5 @@ mod tests {
             })
             .collect();
         assert_eq!(plates.len(), 17);
-    }
-
-    #[test]
-    fn legacy_andesite_variant_migrates_to_stone_brick() {
-        use super::WaystoneVariant;
-        use std::str::FromStr;
-
-        assert_eq!(
-            WaystoneVariant::from_str("andesite").expect("legacy parse"),
-            WaystoneVariant::StoneBrick
-        );
-        let parsed: WaystoneVariant =
-            serde_json::from_str("\"andesite\"").expect("legacy deserialize");
-        assert_eq!(parsed, WaystoneVariant::StoneBrick);
     }
 }

@@ -11,9 +11,9 @@ use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::scheduler;
 use pumpkin_plugin_api::screens_wit::Screen;
 use pumpkin_plugin_api::world::BlockFlags;
-use stonywaystones_core::{
-    BlockCoord, TravelItemKind, Visibility, WarpPlate, WarpPlateVariant, Waystone, WaystoneService,
-    WaystoneVariant,
+use stonyobelisks_core::{
+    BlockCoord, LinkPlate, LinkPlateVariant, Obelisk, ObeliskService, ObeliskVariant,
+    TravelItemKind, Visibility,
 };
 use uuid::Uuid;
 
@@ -23,33 +23,33 @@ use crate::runtime::{
     BedrockFormKind, BedrockSession, GuiSession, Runtime, SignPrompt, SignPromptAction,
 };
 
-/// Number of Waystone destination slots per Chest GUI page (3 rows of 9).
+/// Number of Obelisk destination slots per Chest GUI page (3 rows of 9).
 pub const SLOTS_PER_PAGE: usize = 27;
 
 // Symmetrical toolbar slot indices on row 4 (slots 27..36)
 /// Previous page button slot.
 pub const SLOT_PREV: u32 = 27;
-/// Current waystone custom icon button slot (owners/managers).
+/// Current obelisk custom icon button slot (owners/managers).
 pub const SLOT_ICON: u32 = 28;
-/// Current waystone visibility toggle slot (owners/managers).
+/// Current obelisk visibility toggle slot (owners/managers).
 pub const SLOT_VISIBILITY: u32 = 29;
-/// Current waystone protection toggle slot (owners/managers).
+/// Current obelisk protection toggle slot (owners/managers).
 pub const SLOT_PROTECTION: u32 = 30;
 /// Centered page info indicator slot.
 pub const SLOT_INFO: u32 = 31;
-/// Current waystone rename prompt button slot (owners/managers).
+/// Current obelisk rename prompt button slot (owners/managers).
 pub const SLOT_RENAME: u32 = 32;
-/// Current waystone share-with-players prompt button slot (owners/managers).
+/// Current obelisk share-with-players prompt button slot (owners/managers).
 pub const SLOT_SHARE: u32 = 33;
-/// Current waystone or warp plate floating hologram toggle slot (owners/managers).
+/// Current obelisk or link plate floating hologram toggle slot (owners/managers).
 pub const SLOT_HOLOGRAM: u32 = 34;
 /// Next page button slot.
 pub const SLOT_NEXT: u32 = 35;
 
-/// Total number of recipe pages in `/sws recipes`.
+/// Total number of recipe pages in `/so recipes`.
 pub const RECIPE_TOTAL_PAGES: usize = 6;
 
-/// Opens the interactive StonyWaystones recipe viewer (`Java` 4-row Chest GUI / `Bedrock` SimpleForm).
+/// Opens the interactive StonyObelisks recipe viewer (`Java` 4-row Chest GUI / `Bedrock` SimpleForm).
 pub async fn open_recipes_menu(
     runtime: &Arc<Runtime>,
     player: &Player,
@@ -63,7 +63,7 @@ pub async fn open_recipes_menu(
     }
 }
 
-/// Opens the read-only 4-row Chest GUI displaying real 3x3 recipes for all StonyWaystones items.
+/// Opens the read-only 4-row Chest GUI displaying real 3x3 recipes for all StonyObelisks items.
 pub async fn open_java_recipes_gui(
     runtime: &Arc<Runtime>,
     player: &Player,
@@ -76,8 +76,8 @@ pub async fn open_java_recipes_gui(
 
     let (title, recipe_label, is_shaped, grid, output_kind, yield_count, cycle_info) = match page {
         1 => {
-            let v_idx = variant_idx % WaystoneVariant::ALL.len();
-            let v = WaystoneVariant::ALL[v_idx];
+            let v_idx = variant_idx % ObeliskVariant::ALL.len();
+            let v = ObeliskVariant::ALL[v_idx];
             let base = v.base_block();
             let grid: [Option<&str>; 9] = [
                 None,
@@ -95,14 +95,14 @@ pub async fn open_java_recipes_gui(
                 format!("&b{}", v.display_name()),
                 true,
                 grid,
-                TravelItemKind::Waystone(v),
+                TravelItemKind::Obelisk(v),
                 1u8,
-                Some((v_idx, WaystoneVariant::ALL.len(), v.key())),
+                Some((v_idx, ObeliskVariant::ALL.len(), v.key())),
             )
         }
         2 => {
-            let v_idx = variant_idx % WarpPlateVariant::ALL.len();
-            let v = WarpPlateVariant::ALL[v_idx];
+            let v_idx = variant_idx % LinkPlateVariant::ALL.len();
+            let v = LinkPlateVariant::ALL[v_idx];
             let plate = v.item_material();
             let grid: [Option<&str>; 9] = [
                 None,
@@ -120,9 +120,9 @@ pub async fn open_java_recipes_gui(
                 format!("&d{}", v.display_name()),
                 true,
                 grid,
-                TravelItemKind::WarpPlate(v),
+                TravelItemKind::LinkPlate(v),
                 1u8,
-                Some((v_idx, WarpPlateVariant::ALL.len(), v.key())),
+                Some((v_idx, LinkPlateVariant::ALL.len(), v.key())),
             )
         }
         3 => (
@@ -140,7 +140,7 @@ pub async fn open_java_recipes_gui(
                 Some("minecraft:obsidian"),
                 Some("minecraft:gold_ingot"),
             ],
-            TravelItemKind::WarpStone,
+            TravelItemKind::Lodestar,
             1u8,
             None,
         ),
@@ -159,7 +159,7 @@ pub async fn open_java_recipes_gui(
                 Some("minecraft:gold_ingot"),
                 Some("minecraft:lapis_lazuli"),
             ],
-            TravelItemKind::WarpScroll,
+            TravelItemKind::GildedEye,
             1u8,
             None,
         ),
@@ -178,7 +178,7 @@ pub async fn open_java_recipes_gui(
                 Some("minecraft:amethyst_shard"),
                 None,
             ],
-            TravelItemKind::ReturnScroll,
+            TravelItemKind::RecallShard,
             2u8,
             None,
         ),
@@ -197,7 +197,7 @@ pub async fn open_java_recipes_gui(
                 Some("minecraft:copper_ingot"),
                 None,
             ],
-            TravelItemKind::BoundScroll,
+            TravelItemKind::BoundPearl,
             2u8,
             None,
         ),
@@ -287,10 +287,10 @@ pub async fn open_java_recipes_gui(
     gui.set_item(SLOT_INFO, info_item).await;
 
     let new_session = GuiSession {
-        source_waystone: None,
+        source_obelisk: None,
         linking_plate: None,
-        used_warp_stone: false,
-        used_warp_scroll: false,
+        used_lodestar: false,
+        used_gilded_eye: false,
         page,
         total_pages: RECIPE_TOTAL_PAGES,
         slot_targets: Vec::new(),
@@ -322,13 +322,13 @@ pub async fn open_java_recipes_gui(
     }
 }
 
-/// Opens a native Bedrock `SimpleForm` summarizing all 6 StonyWaystones recipe groups.
+/// Opens a native Bedrock `SimpleForm` summarizing all 6 StonyObelisks recipe groups.
 async fn open_bedrock_recipes_form(runtime: &Arc<Runtime>, player: &Player) {
     let Some(bedrock) = player.as_bedrock() else {
         return;
     };
     let form = SimpleFormBuilder::new(
-        TextComponent::text("StonyWaystones Recipes"),
+        TextComponent::text("StonyObelisks Recipes"),
         TextComponent::text(
             "Craft these in a Crafting Table (all variants show in the recipe book):",
         ),
@@ -378,33 +378,33 @@ async fn open_bedrock_recipes_form(runtime: &Arc<Runtime>, player: &Player) {
 }
 
 /// Opens the best native UI for `player` (Bedrock Form for Bedrock clients, Chest GUI for Java clients).
-pub async fn open_waystone_menu(
+pub async fn open_obelisk_menu(
     runtime: &Arc<Runtime>,
     player: &Player,
-    source_waystone: Option<Uuid>,
+    source_obelisk: Option<Uuid>,
     linking_plate: Option<Uuid>,
-    used_warp_stone: bool,
-    used_warp_scroll: bool,
+    used_lodestar: bool,
+    used_gilded_eye: bool,
     page: usize,
 ) {
     if player.as_bedrock().is_some() {
-        open_bedrock_waystone_form(
+        open_bedrock_obelisk_form(
             runtime,
             player,
-            source_waystone,
+            source_obelisk,
             linking_plate,
-            used_warp_stone,
-            used_warp_scroll,
+            used_lodestar,
+            used_gilded_eye,
         )
         .await;
     } else {
         open_java_chest_gui(
             runtime,
             player,
-            source_waystone,
+            source_obelisk,
             linking_plate,
-            used_warp_stone,
-            used_warp_scroll,
+            used_lodestar,
+            used_gilded_eye,
             page,
         )
         .await;
@@ -415,10 +415,10 @@ pub async fn open_waystone_menu(
 pub async fn open_java_chest_gui(
     runtime: &Arc<Runtime>,
     player: &Player,
-    source_waystone: Option<Uuid>,
+    source_obelisk: Option<Uuid>,
     linking_plate: Option<Uuid>,
-    used_warp_stone: bool,
-    used_warp_scroll: bool,
+    used_lodestar: bool,
+    used_gilded_eye: bool,
     page: usize,
 ) {
     let player_uuid = Runtime::uuid_of(player);
@@ -430,7 +430,7 @@ pub async fn open_java_chest_gui(
     let can_edit_protection = runtime.can_edit_protection(player).await;
     let can_edit_share = runtime.can_edit_share(player).await;
     let bypass = runtime
-        .travel_bypass_for(player, used_warp_scroll && runtime.scrolls_waive_xp())
+        .travel_bypass_for(player, used_gilded_eye && runtime.activators_waive_xp())
         .await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
@@ -455,16 +455,11 @@ pub async fn open_java_chest_gui(
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        let visible = svc.visible_waystones_for(
-            player_uuid,
-            &player_name,
-            is_manager,
-            source_waystone,
-            false,
-        );
-        let slice = WaystoneService::paginate(&visible, page, SLOTS_PER_PAGE);
-        let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
-        let plate_obj = linking_plate.and_then(|id| svc.get_warp_plate(id).cloned());
+        let visible =
+            svc.visible_obelisks_for(player_uuid, &player_name, is_manager, source_obelisk, false);
+        let slice = ObeliskService::paginate(&visible, page, SLOTS_PER_PAGE);
+        let src = source_obelisk.and_then(|id| svc.get_obelisk(id).cloned());
+        let plate_obj = linking_plate.and_then(|id| svc.get_link_plate(id).cloned());
         let can_manage = src
             .as_ref()
             .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
@@ -495,7 +490,7 @@ pub async fn open_java_chest_gui(
             can_manage_pl,
             svc.config().general.show_coordinates_in_gui,
             svc.config().general.display_nameplates,
-            svc.config().general.display_warp_plate_nameplates,
+            svc.config().general.display_link_plate_nameplates,
             pinned,
             costs,
         )
@@ -506,10 +501,7 @@ pub async fn open_java_chest_gui(
     } else if let Some(ref src) = source_ws {
         format!("&8&l{} &8({}/{})", src.name, slice.page, slice.total_pages)
     } else {
-        format!(
-            "&8&lStonyWaystones &8({}/{})",
-            slice.page, slice.total_pages
-        )
+        format!("&8&lStonyObelisks &8({}/{})", slice.page, slice.total_pages)
     };
 
     let gui = Gui::new(
@@ -522,7 +514,7 @@ pub async fn open_java_chest_gui(
     let mut slot_targets = Vec::with_capacity(slice.items.len());
     for (idx, (ws, (xp, cross, dist))) in slice.items.iter().zip(xp_costs).enumerate() {
         let is_pinned = pinned_ids.contains(&ws.id);
-        let item = build_waystone_gui_item(
+        let item = build_obelisk_gui_item(
             ws,
             is_pinned,
             show_coords,
@@ -687,10 +679,10 @@ pub async fn open_java_chest_gui(
     gui.set_item(SLOT_INFO, info_item).await;
 
     let new_session = GuiSession {
-        source_waystone,
+        source_obelisk,
         linking_plate,
-        used_warp_stone,
-        used_warp_scroll,
+        used_lodestar,
+        used_gilded_eye,
         page: slice.page,
         total_pages: slice.total_pages,
         slot_targets,
@@ -729,7 +721,7 @@ pub async fn open_java_chest_gui(
     }
 }
 
-/// Handles a click inside an open StonyWaystones Chest GUI.
+/// Handles a click inside an open StonyObelisks Chest GUI.
 pub async fn handle_gui_click(
     runtime: &Arc<Runtime>,
     player: &Player,
@@ -773,7 +765,7 @@ pub async fn handle_gui_click(
         return true;
     }
     // Allow ONLY plain left-click inside the player's own bottom inventory (slots >= 36) so
-    // players can pick up/put back an item to drag onto a Waystone icon slot.
+    // players can pick up/put back an item to drag onto an Obelisk icon slot.
     // Every other click type (shift-click, drop, number-key, double-click, right-click) is
     // cancelled to keep the Chest GUI 100% tamper-proof.
     if raw_slot >= 36 {
@@ -793,7 +785,7 @@ pub async fn handle_gui_click(
     if (slot as usize) < session.slot_targets.len() {
         let target_id = session.slot_targets[slot as usize];
 
-        // Drag-and-replace icon on a destination Waystone slot when carrying a real item.
+        // Drag-and-replace icon on a destination Obelisk slot when carrying a real item.
         if is_plain_left && let Some(cur) = carried {
             let is_manager = runtime.is_manager(player).await;
             let icon_key = cur.get_registry_key().await;
@@ -812,17 +804,17 @@ pub async fn handle_gui_click(
                     open_java_chest_gui(
                         runtime,
                         player,
-                        session.source_waystone,
+                        session.source_obelisk,
                         session.linking_plate,
-                        session.used_warp_stone,
-                        session.used_warp_scroll,
+                        session.used_lodestar,
+                        session.used_gilded_eye,
                         session.page,
                     )
                     .await;
                 }
                 Err(_) => Runtime::send_player(
                     player,
-                    "&6[SW]&r &cOnly the owner or a manager can change this Obelisk's icon.",
+                    "&6[SO]&r &cOnly the owner or a manager can change this Obelisk's icon.",
                 ),
             }
             return true;
@@ -837,10 +829,10 @@ pub async fn handle_gui_click(
                 let Ok(mut svc) = runtime.service.lock() else {
                     return true;
                 };
-                svc.link_warp_plate(plate_id, target_id, Some(player_uuid), is_manager)
+                svc.link_link_plate(plate_id, target_id, Some(player_uuid), is_manager)
                     .map(|p| {
                         let target_name = svc
-                            .get_waystone(target_id)
+                            .get_obelisk(target_id)
                             .map(|w| w.name.clone())
                             .unwrap_or_else(|| target_id.to_string());
                         (p, target_name)
@@ -852,15 +844,15 @@ pub async fn handle_gui_click(
             player.close_inventory().await;
             match res {
                 Ok((plate, target_name)) => {
-                    refresh_warp_plate_nameplate(runtime, &plate).await;
+                    refresh_link_plate_nameplate(runtime, &plate).await;
                     Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &aLinked &f{}&a -> &f{target_name}&a.", plate.name),
+                        &format!("&6[SO]&r &aLinked &f{}&a -> &f{target_name}&a.", plate.name),
                     );
                 }
                 Err(err) => Runtime::send_player(
                     player,
-                    &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                    &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                 ),
             }
             return true;
@@ -880,10 +872,10 @@ pub async fn handle_gui_click(
                 open_java_chest_gui(
                     runtime,
                     player,
-                    session.source_waystone,
+                    session.source_obelisk,
                     session.linking_plate,
-                    session.used_warp_stone,
-                    session.used_warp_scroll,
+                    session.used_lodestar,
+                    session.used_gilded_eye,
                     session.page,
                 )
                 .await;
@@ -901,19 +893,19 @@ pub async fn handle_gui_click(
             .start_warp(
                 player,
                 target_id,
-                session.used_warp_stone,
-                session.used_warp_scroll && runtime.scrolls_waive_xp(),
+                session.used_lodestar,
+                session.used_gilded_eye && runtime.activators_waive_xp(),
             )
             .await;
         match warp_res {
             Ok(()) => {
-                if session.used_warp_scroll {
-                    consume_one_matching_hand_item(player, "warp_scroll").await;
+                if session.used_gilded_eye {
+                    consume_one_matching_hand_item(player, "gilded_eye").await;
                 }
             }
             Err(err) => Runtime::send_player(
                 player,
-                &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
             ),
         }
         return true;
@@ -921,14 +913,14 @@ pub async fn handle_gui_click(
 
     // Handle SLOT_ICON right-click reset before restricting remaining toolbar slots to left-click.
     if slot == SLOT_ICON && session.can_manage_source && session.linking_plate.is_none() {
-        if let Some(src_id) = session.source_waystone {
+        if let Some(src_id) = session.source_obelisk {
             if is_plain_right && carried.is_none() {
                 let is_manager = runtime.is_manager(player).await;
                 let reset_target = {
                     let Ok(svc) = runtime.service.lock() else {
                         return true;
                     };
-                    let Some(ws) = svc.get_waystone(src_id) else {
+                    let Some(ws) = svc.get_obelisk(src_id) else {
                         return true;
                     };
                     let use_pedestal = svc.config().general.pedestal_block_icon;
@@ -955,17 +947,17 @@ pub async fn handle_gui_click(
                         open_java_chest_gui(
                             runtime,
                             player,
-                            session.source_waystone,
+                            session.source_obelisk,
                             None,
-                            session.used_warp_stone,
-                            session.used_warp_scroll,
+                            session.used_lodestar,
+                            session.used_gilded_eye,
                             session.page,
                         )
                         .await;
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
                 return true;
@@ -989,17 +981,17 @@ pub async fn handle_gui_click(
                             open_java_chest_gui(
                                 runtime,
                                 player,
-                                session.source_waystone,
+                                session.source_obelisk,
                                 None,
-                                session.used_warp_stone,
-                                session.used_warp_scroll,
+                                session.used_lodestar,
+                                session.used_gilded_eye,
                                 session.page,
                             )
                             .await;
                         }
                         Err(err) => Runtime::send_player(
                             player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         ),
                     }
                 } else {
@@ -1024,10 +1016,10 @@ pub async fn handle_gui_click(
             open_java_chest_gui(
                 runtime,
                 player,
-                session.source_waystone,
+                session.source_obelisk,
                 session.linking_plate,
-                session.used_warp_stone,
-                session.used_warp_scroll,
+                session.used_lodestar,
+                session.used_gilded_eye,
                 session.page - 1,
             )
             .await;
@@ -1036,20 +1028,20 @@ pub async fn handle_gui_click(
             open_java_chest_gui(
                 runtime,
                 player,
-                session.source_waystone,
+                session.source_obelisk,
                 session.linking_plate,
-                session.used_warp_stone,
-                session.used_warp_scroll,
+                session.used_lodestar,
+                session.used_gilded_eye,
                 session.page + 1,
             )
             .await;
         }
         SLOT_VISIBILITY if session.can_manage_source && session.can_edit_visibility => {
-            if let Some(src_id) = session.source_waystone {
+            if let Some(src_id) = session.source_obelisk {
                 if !runtime.can_edit_visibility(player).await {
                     Runtime::send_player(
                         player,
-                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.visibility).",
+                        "&6[SO]&r &cYou do not have permission (requires stonyobelisks:edit.visibility).",
                     );
                     return true;
                 }
@@ -1060,7 +1052,7 @@ pub async fn handle_gui_click(
                         return true;
                     };
                     let current = svc
-                        .get_waystone(src_id)
+                        .get_obelisk(src_id)
                         .map(|w| w.visibility)
                         .unwrap_or(Visibility::Discoverable);
                     let next = if can_public {
@@ -1075,7 +1067,7 @@ pub async fn handle_gui_click(
                 };
                 match updated {
                     Ok(ws) => {
-                        refresh_waystone_nameplate(runtime, &ws).await;
+                        refresh_obelisk_nameplate(runtime, &ws).await;
                         Runtime::send_actionbar(
                             player,
                             &format!("&eVisibility set to &f{}", ws.visibility.label()),
@@ -1083,27 +1075,27 @@ pub async fn handle_gui_click(
                         open_java_chest_gui(
                             runtime,
                             player,
-                            session.source_waystone,
+                            session.source_obelisk,
                             None,
-                            session.used_warp_stone,
-                            session.used_warp_scroll,
+                            session.used_lodestar,
+                            session.used_gilded_eye,
                             session.page,
                         )
                         .await;
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
             }
         }
         SLOT_PROTECTION if session.can_manage_source && session.can_edit_protection => {
-            if let Some(src_id) = session.source_waystone {
+            if let Some(src_id) = session.source_obelisk {
                 if !runtime.can_edit_protection(player).await {
                     Runtime::send_player(
                         player,
-                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.protection).",
+                        "&6[SO]&r &cYou do not have permission (requires stonyobelisks:edit.protection).",
                     );
                     return true;
                 }
@@ -1112,43 +1104,43 @@ pub async fn handle_gui_click(
                     let Ok(mut svc) = runtime.service.lock() else {
                         return true;
                     };
-                    let next = svc.get_waystone(src_id).is_some_and(|w| !w.protected);
+                    let next = svc.get_obelisk(src_id).is_some_and(|w| !w.protected);
                     svc.set_protected(src_id, Some(player_uuid), is_manager, next)
                 };
                 match updated {
                     Ok(ws) => {
-                        refresh_waystone_nameplate(runtime, &ws).await;
+                        refresh_obelisk_nameplate(runtime, &ws).await;
                         let label = if ws.protected { "ON" } else { "OFF" };
                         Runtime::send_actionbar(player, &format!("&eProtection: &f{label}"));
                         open_java_chest_gui(
                             runtime,
                             player,
-                            session.source_waystone,
+                            session.source_obelisk,
                             None,
-                            session.used_warp_stone,
-                            session.used_warp_scroll,
+                            session.used_lodestar,
+                            session.used_gilded_eye,
                             session.page,
                         )
                         .await;
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
             }
         }
         SLOT_RENAME if session.can_manage_source => {
-            if let Some(src_id) = session.source_waystone {
+            if let Some(src_id) = session.source_obelisk {
                 open_sign_prompt(runtime, player, src_id, SignPromptAction::Rename).await;
             }
         }
         SLOT_SHARE if session.can_manage_source && session.can_edit_share => {
-            if let Some(src_id) = session.source_waystone {
+            if let Some(src_id) = session.source_obelisk {
                 if !runtime.can_edit_share(player).await {
                     Runtime::send_player(
                         player,
-                        "&6[SW]&r &cYou do not have permission (requires stonywaystones:edit.share).",
+                        "&6[SO]&r &cYou do not have permission (requires stonyobelisks:edit.share).",
                     );
                     return true;
                 }
@@ -1163,13 +1155,13 @@ pub async fn handle_gui_click(
                         return true;
                     };
                     let next = svc
-                        .get_warp_plate(plate_id)
+                        .get_link_plate(plate_id)
                         .is_some_and(|p| !p.show_hologram);
-                    svc.set_warp_plate_show_hologram(plate_id, Some(player_uuid), is_manager, next)
+                    svc.set_link_plate_show_hologram(plate_id, Some(player_uuid), is_manager, next)
                 };
                 match updated {
                     Ok(plate) => {
-                        refresh_warp_plate_nameplate(runtime, &plate).await;
+                        refresh_link_plate_nameplate(runtime, &plate).await;
                         let label = if plate.show_hologram {
                             "Shown"
                         } else {
@@ -1189,39 +1181,39 @@ pub async fn handle_gui_click(
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
             } else if session.can_manage_source
-                && let Some(src_id) = session.source_waystone
+                && let Some(src_id) = session.source_obelisk
             {
                 let is_manager = runtime.is_manager(player).await;
                 let updated = {
                     let Ok(mut svc) = runtime.service.lock() else {
                         return true;
                     };
-                    let next = svc.get_waystone(src_id).is_some_and(|w| !w.show_hologram);
+                    let next = svc.get_obelisk(src_id).is_some_and(|w| !w.show_hologram);
                     svc.set_show_hologram(src_id, Some(player_uuid), is_manager, next)
                 };
                 match updated {
                     Ok(ws) => {
-                        refresh_waystone_nameplate(runtime, &ws).await;
+                        refresh_obelisk_nameplate(runtime, &ws).await;
                         let label = if ws.show_hologram { "Shown" } else { "Hidden" };
                         Runtime::send_actionbar(player, &format!("&eHologram: &f{label}"));
                         open_java_chest_gui(
                             runtime,
                             player,
-                            session.source_waystone,
+                            session.source_obelisk,
                             None,
-                            session.used_warp_stone,
-                            session.used_warp_scroll,
+                            session.used_lodestar,
+                            session.used_gilded_eye,
                             session.page,
                         )
                         .await;
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
             }
@@ -1296,7 +1288,7 @@ fn pick_sign_prompt_pos(
         }
         let coord = BlockCoord::new(world_key.to_owned(), candidate.x, candidate.y, candidate.z);
         let occupied = runtime.service.lock().ok().is_some_and(|svc| {
-            svc.waystone_at(&coord).is_some() || svc.warp_plate_at(&coord).is_some()
+            svc.obelisk_at(&coord).is_some() || svc.link_plate_at(&coord).is_some()
         }) || runtime.is_sign_prompt_block(&coord);
         if !occupied {
             return Some(candidate);
@@ -1316,7 +1308,7 @@ fn pick_sign_prompt_pos(
 async fn open_sign_prompt(
     runtime: &Arc<Runtime>,
     player: &Player,
-    waystone_id: Uuid,
+    obelisk_id: Uuid,
     action: SignPromptAction,
 ) {
     let player_uuid = Runtime::uuid_of(player);
@@ -1327,7 +1319,7 @@ async fn open_sign_prompt(
     let Some(fake_pos) = pick_sign_prompt_pos(runtime, player, &world_key) else {
         Runtime::send_player(
             player,
-            "&6[SW]&r &cNo empty space nearby to open the Sign Editor — use &f/sws rename&c or &f/sws share&c.",
+            "&6[SO]&r &cNo empty space nearby to open the Sign Editor — use &f/so rename&c or &f/so share&c.",
         );
         return;
     };
@@ -1340,7 +1332,7 @@ async fn open_sign_prompt(
         prompts.insert(
             player_uuid,
             SignPrompt {
-                waystone_id,
+                obelisk_id,
                 action,
                 world_key,
                 fake_pos,
@@ -1362,14 +1354,14 @@ async fn open_sign_prompt(
         SignPromptAction::Rename => {
             Runtime::send_player(
                 player,
-                "&6[SW]&r &eType the new Obelisk name on the sign and click &fDone&e (leave blank to cancel).",
+                "&6[SO]&r &eType the new Obelisk name on the sign and click &fDone&e (leave blank to cancel).",
             );
             Runtime::send_actionbar(player, "&eType the new name and click Done");
         }
         SignPromptAction::Share => {
             Runtime::send_player(
                 player,
-                "&6[SW]&r &eType usernames on the sign (one per line or comma-separated; &c-name&e to remove). Leave blank to cancel.",
+                "&6[SO]&r &eType usernames on the sign (one per line or comma-separated; &c-name&e to remove). Leave blank to cancel.",
             );
             Runtime::send_actionbar(player, "&eType player names and click Done");
         }
@@ -1399,14 +1391,14 @@ async fn open_sign_prompt(
     });
 }
 
-/// Opens a native Bedrock `SimpleForm` listing visible Waystones (+ optional Manage button).
-async fn open_bedrock_waystone_form(
+/// Opens a native Bedrock `SimpleForm` listing visible Obelisks (+ optional Manage button).
+async fn open_bedrock_obelisk_form(
     runtime: &Arc<Runtime>,
     player: &Player,
-    source_waystone: Option<Uuid>,
+    source_obelisk: Option<Uuid>,
     linking_plate: Option<Uuid>,
-    used_warp_stone: bool,
-    used_warp_scroll: bool,
+    used_lodestar: bool,
+    used_gilded_eye: bool,
 ) {
     let Some(bedrock) = player.as_bedrock() else {
         return;
@@ -1416,7 +1408,7 @@ async fn open_bedrock_waystone_form(
     let player_name = player.get_name();
     let is_manager = runtime.is_manager(player).await;
     let bypass = runtime
-        .travel_bypass_for(player, used_warp_scroll && runtime.scrolls_waive_xp())
+        .travel_bypass_for(player, used_gilded_eye && runtime.activators_waive_xp())
         .await;
     let origin_pos = player.get_position();
     let origin_coord = BlockCoord::new(
@@ -1438,15 +1430,10 @@ async fn open_bedrock_waystone_form(
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        let visible = svc.visible_waystones_for(
-            player_uuid,
-            &player_name,
-            is_manager,
-            source_waystone,
-            false,
-        );
-        let src = source_waystone.and_then(|id| svc.get_waystone(id).cloned());
-        let plate_obj = linking_plate.and_then(|id| svc.get_warp_plate(id).cloned());
+        let visible =
+            svc.visible_obelisks_for(player_uuid, &player_name, is_manager, source_obelisk, false);
+        let src = source_obelisk.and_then(|id| svc.get_obelisk(id).cloned());
+        let plate_obj = linking_plate.and_then(|id| svc.get_link_plate(id).cloned());
         let can_manage = src
             .as_ref()
             .is_some_and(|w| svc.can_edit(w, player_uuid, is_manager));
@@ -1479,7 +1466,7 @@ async fn open_bedrock_waystone_form(
     } else if let Some(ref src) = source_ws {
         format!("Obelisk: {}", src.name)
     } else {
-        "StonyWaystones".to_owned()
+        "StonyObelisks".to_owned()
     };
     let subtitle = if visible.is_empty() {
         "No other Obelisks available yet. Discover or place more Obelisks!".to_owned()
@@ -1534,11 +1521,11 @@ async fn open_bedrock_waystone_form(
             form_id,
             BedrockSession {
                 player_uuid,
-                kind: BedrockFormKind::WaystoneList {
-                    source_waystone,
+                kind: BedrockFormKind::ObeliskList {
+                    source_obelisk,
                     linking_plate,
-                    used_warp_stone,
-                    used_warp_scroll,
+                    used_lodestar,
+                    used_gilded_eye,
                     targets,
                     has_manage_button,
                     has_plate_hologram_button,
@@ -1548,8 +1535,8 @@ async fn open_bedrock_waystone_form(
     }
 }
 
-/// Opens a native Bedrock `CustomForm` for owners/managers to edit a Waystone's settings.
-async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, waystone_id: Uuid) {
+/// Opens a native Bedrock `CustomForm` for owners/managers to edit an Obelisk's settings.
+async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, obelisk_id: Uuid) {
     let Some(bedrock) = player.as_bedrock() else {
         return;
     };
@@ -1559,13 +1546,13 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        let Some(ws) = svc.get_waystone(waystone_id) else {
+        let Some(ws) = svc.get_obelisk(obelisk_id) else {
             return;
         };
         if !svc.can_edit(ws, player_uuid, is_manager) {
             Runtime::send_player(
                 player,
-                "&6[SW]&r &cOnly the obelisk owner or a manager can manage it.",
+                "&6[SO]&r &cOnly the obelisk owner or a manager can manage it.",
             );
             return;
         }
@@ -1623,8 +1610,8 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
             form_id,
             BedrockSession {
                 player_uuid: Runtime::uuid_of(player),
-                kind: BedrockFormKind::ManageWaystone {
-                    waystone_id,
+                kind: BedrockFormKind::ManageObelisk {
+                    obelisk_id,
                     offered_public,
                     original_visibility_public,
                 },
@@ -1633,7 +1620,7 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, wayst
     }
 }
 
-/// Parsed action from a Bedrock `WaystoneList` `SimpleForm` submission.
+/// Parsed action from a Bedrock `ObeliskList` `SimpleForm` submission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BedrockListAction {
     SelectTarget(usize),
@@ -1642,7 +1629,7 @@ pub(crate) enum BedrockListAction {
     Ignored,
 }
 
-/// Parses a Bedrock `WaystoneList` form response cleanly.
+/// Parses a Bedrock `ObeliskList` form response cleanly.
 pub(crate) fn parse_bedrock_list_action(
     response_data: Option<String>,
     targets_len: usize,
@@ -1664,7 +1651,7 @@ pub(crate) fn parse_bedrock_list_action(
     }
 }
 
-/// Parsed fields from a Bedrock `ManageWaystone` `CustomForm` submission.
+/// Parsed fields from a Bedrock `ManageObelisk` `CustomForm` submission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BedrockManageInput {
     pub new_name: Option<String>,
@@ -1675,7 +1662,7 @@ pub(crate) struct BedrockManageInput {
     pub icon_item: Option<String>,
 }
 
-/// Parses a Bedrock `ManageWaystone` `CustomForm` response cleanly.
+/// Parses a Bedrock `ManageObelisk` `CustomForm` response cleanly.
 pub(crate) fn parse_bedrock_manage_form(
     response_data: Option<String>,
     offered_public: bool,
@@ -1746,11 +1733,11 @@ pub async fn handle_bedrock_form_response(
     }
 
     match session.kind {
-        BedrockFormKind::WaystoneList {
-            source_waystone,
+        BedrockFormKind::ObeliskList {
+            source_obelisk,
             linking_plate,
-            used_warp_stone,
-            used_warp_scroll,
+            used_lodestar,
+            used_gilded_eye,
             targets,
             has_manage_button,
             has_plate_hologram_button,
@@ -1768,19 +1755,19 @@ pub async fn handle_bedrock_form_response(
                         let Ok(mut svc) = runtime.service.lock() else {
                             return;
                         };
-                        svc.link_warp_plate(plate_id, target_id, Some(player_uuid), is_manager)
+                        svc.link_link_plate(plate_id, target_id, Some(player_uuid), is_manager)
                     };
                     match res {
                         Ok(p) => {
-                            refresh_warp_plate_nameplate(runtime, &p).await;
+                            refresh_link_plate_nameplate(runtime, &p).await;
                             Runtime::send_player(
                                 player,
-                                &format!("&6[SW]&r &aLinked Link Plate &f{}&a.", p.name),
+                                &format!("&6[SO]&r &aLinked Link Plate &f{}&a.", p.name),
                             );
                         }
                         Err(err) => Runtime::send_player(
                             player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         ),
                     }
                     return;
@@ -1789,24 +1776,24 @@ pub async fn handle_bedrock_form_response(
                     .start_warp(
                         player,
                         target_id,
-                        used_warp_stone,
-                        used_warp_scroll && runtime.scrolls_waive_xp(),
+                        used_lodestar,
+                        used_gilded_eye && runtime.activators_waive_xp(),
                     )
                     .await
                 {
                     Ok(()) => {
-                        if used_warp_scroll {
-                            consume_one_matching_hand_item(player, "warp_scroll").await;
+                        if used_gilded_eye {
+                            consume_one_matching_hand_item(player, "gilded_eye").await;
                         }
                     }
                     Err(err) => Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     ),
                 }
             }
             BedrockListAction::OpenManage => {
-                if let Some(src_id) = source_waystone {
+                if let Some(src_id) = source_obelisk {
                     open_bedrock_manage_form(runtime, player, src_id).await;
                 }
             }
@@ -1818,9 +1805,9 @@ pub async fn handle_bedrock_form_response(
                             return;
                         };
                         let next = svc
-                            .get_warp_plate(plate_id)
+                            .get_link_plate(plate_id)
                             .is_some_and(|p| !p.show_hologram);
-                        svc.set_warp_plate_show_hologram(
+                        svc.set_link_plate_show_hologram(
                             plate_id,
                             Some(player_uuid),
                             is_manager,
@@ -1829,7 +1816,7 @@ pub async fn handle_bedrock_form_response(
                     };
                     match updated {
                         Ok(plate) => {
-                            refresh_warp_plate_nameplate(runtime, &plate).await;
+                            refresh_link_plate_nameplate(runtime, &plate).await;
                             let state = if plate.show_hologram {
                                 "Shown"
                             } else {
@@ -1838,22 +1825,22 @@ pub async fn handle_bedrock_form_response(
                             Runtime::send_player(
                                 player,
                                 &format!(
-                                    "&6[SW]&r &eLink Plate &f{}&e hologram: &f{state}&e.",
+                                    "&6[SO]&r &eLink Plate &f{}&e hologram: &f{state}&e.",
                                     plate.name
                                 ),
                             );
                         }
                         Err(err) => Runtime::send_player(
                             player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         ),
                     }
                 }
             }
             BedrockListAction::Ignored => {}
         },
-        BedrockFormKind::ManageWaystone {
-            waystone_id,
+        BedrockFormKind::ManageObelisk {
+            obelisk_id,
             offered_public,
             original_visibility_public,
         } => {
@@ -1872,7 +1859,7 @@ pub async fn handle_bedrock_form_response(
             {
                 Runtime::send_player(
                     player,
-                    "&6[SW]&r &cYou do not have permission (requires stonywaystones:visibility.public).",
+                    "&6[SO]&r &cYou do not have permission (requires stonyobelisks:visibility.public).",
                 );
                 return;
             }
@@ -1881,35 +1868,35 @@ pub async fn handle_bedrock_form_response(
                 let Ok(mut svc) = runtime.service.lock() else {
                     return;
                 };
-                let Some(current) = svc.get_waystone(waystone_id) else {
+                let Some(current) = svc.get_obelisk(obelisk_id) else {
                     return;
                 };
                 if !svc.can_edit(current, player_uuid, is_manager) {
                     Runtime::send_player(
                         player,
-                        "&6[SW]&r &cOnly the obelisk owner or a manager can manage it.",
+                        "&6[SO]&r &cOnly the obelisk owner or a manager can manage it.",
                     );
                     return;
                 }
                 if let Some(ref name) = parsed.new_name {
                     let current_name = svc
-                        .get_waystone(waystone_id)
+                        .get_obelisk(obelisk_id)
                         .map(|w| w.name.clone())
                         .unwrap_or_default();
                     if !name.eq(&current_name)
                         && let Err(err) =
-                            svc.rename_waystone(waystone_id, Some(player_uuid), is_manager, name)
+                            svc.rename_obelisk(obelisk_id, Some(player_uuid), is_manager, name)
                     {
                         Runtime::send_player(
                             player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                         return;
                     }
                 }
                 if can_edit_vis
                     && let Err(err) = svc.set_visibility(
-                        waystone_id,
+                        obelisk_id,
                         Some(player_uuid),
                         is_manager,
                         parsed.visibility,
@@ -1917,13 +1904,13 @@ pub async fn handle_bedrock_form_response(
                 {
                     Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     );
                     return;
                 }
                 if can_edit_prot
                     && let Err(err) = svc.set_protected(
-                        waystone_id,
+                        obelisk_id,
                         Some(player_uuid),
                         is_manager,
                         parsed.protected,
@@ -1931,45 +1918,45 @@ pub async fn handle_bedrock_form_response(
                 {
                     Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     );
                     return;
                 }
                 if let Err(err) = svc.set_show_hologram(
-                    waystone_id,
+                    obelisk_id,
                     Some(player_uuid),
                     is_manager,
                     parsed.show_hologram,
                 ) {
                     Runtime::send_player(
                         player,
-                        &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                     );
                     return;
                 }
                 if let Some(ref icon) = parsed.icon_item {
                     let current_icon = svc
-                        .get_waystone(waystone_id)
+                        .get_obelisk(obelisk_id)
                         .map(|w| w.icon_item.clone())
                         .unwrap_or_default();
                     if !icon.eq_ignore_ascii_case(&current_icon)
                         && let Err(err) =
-                            svc.set_icon(waystone_id, Some(player_uuid), is_manager, icon)
+                            svc.set_icon(obelisk_id, Some(player_uuid), is_manager, icon)
                     {
                         Runtime::send_player(
                             player,
-                            &format!("&6[SW]&r &c{}", Runtime::format_error(&err)),
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
                         );
                         return;
                     }
                 }
                 if can_edit_share {
                     let existing: Vec<String> = svc
-                        .get_waystone(waystone_id)
+                        .get_obelisk(obelisk_id)
                         .map(|w| w.shared_with.clone())
                         .unwrap_or_default();
                     for old in existing {
-                        let _ = svc.share_remove(waystone_id, Some(player_uuid), is_manager, &old);
+                        let _ = svc.share_remove(obelisk_id, Some(player_uuid), is_manager, &old);
                     }
                     for entry in parsed
                         .shared_raw
@@ -1977,18 +1964,18 @@ pub async fn handle_bedrock_form_response(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        let _ = svc.share_add(waystone_id, Some(player_uuid), is_manager, entry);
+                        let _ = svc.share_add(obelisk_id, Some(player_uuid), is_manager, entry);
                     }
                 }
-                svc.get_waystone(waystone_id).cloned()
+                svc.get_obelisk(obelisk_id).cloned()
             };
 
             if let Some(ws) = updated {
-                refresh_waystone_nameplate(runtime, &ws).await;
-                refresh_plates_targeting_waystone(runtime, ws.id).await;
+                refresh_obelisk_nameplate(runtime, &ws).await;
+                refresh_plates_targeting_obelisk(runtime, ws.id).await;
                 Runtime::send_player(
                     player,
-                    &format!("&6[SW]&r &aUpdated Obelisk &f{}&a.", ws.name),
+                    &format!("&6[SO]&r &aUpdated Obelisk &f{}&a.", ws.name),
                 );
             }
         }
@@ -1998,8 +1985,8 @@ pub async fn handle_bedrock_form_response(
     }
 }
 
-/// Refreshes a single waystone's floating TextDisplay nameplate in the world.
-pub async fn refresh_waystone_nameplate(runtime: &Arc<Runtime>, ws: &Waystone) {
+/// Refreshes a single obelisk's floating TextDisplay nameplate in the world.
+pub async fn refresh_obelisk_nameplate(runtime: &Arc<Runtime>, ws: &Obelisk) {
     let global_enabled = runtime
         .service
         .lock()
@@ -2014,22 +2001,22 @@ pub async fn refresh_waystone_nameplate(runtime: &Arc<Runtime>, ws: &Waystone) {
     }
 }
 
-/// Refreshes a single Warp Plate's floating TextDisplay nameplate in the world.
-pub async fn refresh_warp_plate_nameplate(runtime: &Arc<Runtime>, plate: &WarpPlate) {
+/// Refreshes a single Link Plate's floating TextDisplay nameplate in the world.
+pub async fn refresh_link_plate_nameplate(runtime: &Arc<Runtime>, plate: &LinkPlate) {
     let (global_enabled, target_name) = runtime
         .service
         .lock()
         .map(|s| {
             let target = plate
-                .target_waystone
-                .and_then(|id| s.get_waystone(id).map(|w| w.name.clone()));
-            (s.config().general.display_warp_plate_nameplates, target)
+                .target_obelisk
+                .and_then(|id| s.get_obelisk(id).map(|w| w.name.clone()));
+            (s.config().general.display_link_plate_nameplates, target)
         })
         .unwrap_or((true, None));
     let Some(world) = monument::find_world(&runtime.server, &plate.pos.coord.world) else {
         return;
     };
-    let np = monument::sync_warp_plate_nameplate(
+    let np = monument::sync_link_plate_nameplate(
         &world,
         plate,
         target_name.as_deref(),
@@ -2037,19 +2024,19 @@ pub async fn refresh_warp_plate_nameplate(runtime: &Arc<Runtime>, plate: &WarpPl
     )
     .await;
     if let Ok(mut svc) = runtime.service.lock() {
-        let _ = svc.set_warp_plate_nameplate_uuid(plate.id, np);
+        let _ = svc.set_link_plate_nameplate_uuid(plate.id, np);
     }
 }
 
-/// Refreshes the floating holograms of all Warp Plates currently linked to `waystone_id`.
-pub async fn refresh_plates_targeting_waystone(runtime: &Arc<Runtime>, waystone_id: Uuid) {
+/// Refreshes the floating holograms of all Link Plates currently linked to `obelisk_id`.
+pub async fn refresh_plates_targeting_obelisk(runtime: &Arc<Runtime>, obelisk_id: Uuid) {
     let plates = runtime
         .service
         .lock()
-        .map(|s| s.warp_plates_targeting(waystone_id))
+        .map(|s| s.link_plates_targeting(obelisk_id))
         .unwrap_or_default();
     for plate in plates {
-        refresh_warp_plate_nameplate(runtime, &plate).await;
+        refresh_link_plate_nameplate(runtime, &plate).await;
     }
 }
 
@@ -2088,8 +2075,8 @@ pub async fn consume_one_matching_hand_item(player: &Player, expected_kind: &str
     }
 }
 
-async fn build_waystone_gui_item(
-    ws: &Waystone,
+async fn build_obelisk_gui_item(
+    ws: &Obelisk,
     is_pinned: bool,
     show_coords: bool,
     xp_cost: u32,
@@ -2186,7 +2173,7 @@ mod tests {
         BedrockListAction, BedrockManageInput, FormResponse, parse_bedrock_list_action,
         parse_bedrock_manage_form,
     };
-    use stonywaystones_core::Visibility;
+    use stonyobelisks_core::Visibility;
 
     #[test]
     fn bedrock_list_action_handles_targets_manage_and_plate_hologram() {

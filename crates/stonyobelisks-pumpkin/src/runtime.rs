@@ -8,9 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use pumpkin_plugin_api::common::{BlockPos, Position};
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::{EntityType, Server, TextComponent};
-use stonywaystones_core::config::PolicyConfig;
-use stonywaystones_core::{
-    BlockCoord, Config, Error, Result, TravelBypass, TravelRequest, Waystone, WaystoneService,
+use stonyobelisks_core::config::PolicyConfig;
+use stonyobelisks_core::{
+    BlockCoord, Config, Error, Obelisk, ObeliskService, Result, TravelBypass, TravelRequest,
 };
 use uuid::Uuid;
 
@@ -24,27 +24,27 @@ use crate::{
 /// Active Chest GUI state for one Java player.
 #[derive(Debug, Clone)]
 pub struct GuiSession {
-    /// Physical Waystone the player opened the GUI from (`None` if opened via Warp Stone / Scroll / `/sws`).
-    pub source_waystone: Option<Uuid>,
-    /// Optional Warp Plate being linked by this GUI session.
+    /// Physical Obelisk the player opened the GUI from (`None` if opened via Lodestar / activator / `/so`).
+    pub source_obelisk: Option<Uuid>,
+    /// Optional Link Plate being linked by this GUI session.
     pub linking_plate: Option<Uuid>,
-    /// Whether this GUI was opened via a Warp Stone (triggers Warp Stone cooldown on warp).
-    pub used_warp_stone: bool,
-    /// Whether this GUI was opened via a Warp Scroll (consumes one scroll + waives XP on warp).
-    pub used_warp_scroll: bool,
+    /// Whether this GUI was opened via a Lodestar (triggers Lodestar cooldown on warp).
+    pub used_lodestar: bool,
+    /// Whether this GUI was opened via a Gilded Eye (consumes one activator + waives XP on warp).
+    pub used_gilded_eye: bool,
     /// Current 1-indexed page number.
     pub page: usize,
     /// Total pages available in this GUI view.
     pub total_pages: usize,
-    /// Waystone UUIDs rendered in slots `0..items.len()` on the current page.
+    /// Obelisk UUIDs rendered in slots `0..items.len()` on the current page.
     pub slot_targets: Vec<Uuid>,
-    /// Whether the player can manage `source_waystone`.
+    /// Whether the player can manage `source_obelisk`.
     pub can_manage_source: bool,
-    /// Whether the player can change visibility (`stonywaystones:edit.visibility`).
+    /// Whether the player can change visibility (`stonyobelisks:edit.visibility`).
     pub can_edit_visibility: bool,
-    /// Whether the player can toggle protection (`stonywaystones:edit.protection`).
+    /// Whether the player can toggle protection (`stonyobelisks:edit.protection`).
     pub can_edit_protection: bool,
-    /// Whether the player can manage shares (`stonywaystones:edit.share`).
+    /// Whether the player can manage shares (`stonyobelisks:edit.share`).
     pub can_edit_share: bool,
     /// When `Some((page, variant_idx))`, this GUI displays the read-only recipe viewer (pages `1..=6`).
     pub recipe_view: Option<(usize, usize)>,
@@ -62,41 +62,41 @@ pub struct BedrockSession {
 /// Variants of Bedrock forms we open.
 #[derive(Debug, Clone)]
 pub enum BedrockFormKind {
-    /// Main waystone list + optional `[Manage This Waystone]` button at the end.
-    WaystoneList {
-        /// Physical source waystone (if any).
-        source_waystone: Option<Uuid>,
-        /// Optional Warp Plate being linked.
+    /// Main obelisk list + optional `[Manage This Obelisk]` button at the end.
+    ObeliskList {
+        /// Physical source obelisk (if any).
+        source_obelisk: Option<Uuid>,
+        /// Optional Link Plate being linked.
         linking_plate: Option<Uuid>,
-        /// Opened via Warp Stone.
-        used_warp_stone: bool,
-        /// Opened via Warp Scroll.
-        used_warp_scroll: bool,
+        /// Opened via Lodestar.
+        used_lodestar: bool,
+        /// Opened via Gilded Eye.
+        used_gilded_eye: bool,
         /// Destination IDs corresponding to button indices `0..targets.len()`.
         targets: Vec<Uuid>,
         /// Whether a final button opens the owner/manager editor form.
         has_manage_button: bool,
-        /// Whether a final button toggles the linking Warp Plate's hologram.
+        /// Whether a final button toggles the linking Link Plate's hologram.
         has_plate_hologram_button: bool,
     },
-    /// Owner/manager CustomForm editing a specific waystone's name, visibility, protection, hologram, share list, and icon.
-    ManageWaystone {
-        /// Waystone being edited.
-        waystone_id: Uuid,
+    /// Owner/manager CustomForm editing a specific obelisk's name, visibility, protection, hologram, share list, and icon.
+    ManageObelisk {
+        /// Obelisk being edited.
+        obelisk_id: Uuid,
         /// Whether the dropdown offered the `Public` option.
         offered_public: bool,
         /// Original visibility when the form opened (preserves `Public` if already set).
         original_visibility_public: bool,
     },
-    /// Read-only SimpleForm displaying all 6 StonyWaystones recipe groups.
+    /// Read-only SimpleForm displaying all 6 StonyObelisks recipe groups.
     RecipeViewer,
 }
 
 /// Native Sign Editor prompt opened from the Java Chest GUI toolbar (Rename / Share).
 #[derive(Debug, Clone)]
 pub struct SignPrompt {
-    /// Waystone being modified.
-    pub waystone_id: Uuid,
+    /// Obelisk being modified.
+    pub obelisk_id: Uuid,
     /// What submitting the sign should do.
     pub action: SignPromptAction,
     /// Canonical world/dimension key hosting the transient `oak_sign` block.
@@ -110,7 +110,7 @@ pub struct SignPrompt {
 /// Action to execute when a player submits a `SignPrompt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignPromptAction {
-    /// Rename the waystone to the combined sign lines.
+    /// Rename the obelisk to the combined sign lines.
     Rename,
     /// Add or remove (`-name`) usernames entered across sign lines / comma-separated tokens.
     Share,
@@ -119,15 +119,15 @@ pub enum SignPromptAction {
 /// Scheduled teleport awaiting stand-still warmup completion.
 #[derive(Debug, Clone)]
 pub struct PendingWarmup {
-    /// Destination Waystone UUID.
+    /// Destination Obelisk UUID.
     pub target_id: Uuid,
     /// Origin coordinates captured when warmup began (moving cancels).
     pub origin_pos: Position,
     /// Unix epoch seconds when the teleport executes.
     pub execute_at: i64,
-    /// Whether opened via Warp Stone.
-    pub used_warp_stone: bool,
-    /// Whether opened via Warp Scroll / Return / Bound Scroll (waives XP).
+    /// Whether opened via Lodestar.
+    pub used_lodestar: bool,
+    /// Whether opened via Gilded Eye / Return / Bound Pearl (waives XP).
     pub item_waives_xp: bool,
 }
 
@@ -135,10 +135,10 @@ pub struct PendingWarmup {
 /// used to restore custom components/PDC dropped by Pumpkin's `OwnedRecipeResult`.
 #[derive(Debug, Clone, Default)]
 pub struct CraftingSession {
-    /// Baseline counts of plain (non-StonyWaystones) items in the player's 36 main slots + cursor.
+    /// Baseline counts of plain (non-StonyObelisks) items in the player's 36 main slots + cursor.
     pub baseline_plain: HashMap<String, u32>,
     /// Most recently observed plain inventory counts (used to detect newly crafted plain outputs
-    /// even for self-ingredient recipes such as Paper -> Warp Scroll or Lodestone -> Andesite Waystone).
+    /// even for self-ingredient recipes such as Paper -> Gilded Eye or Lodestone -> Andesite Obelisk).
     pub last_plain: HashMap<String, u32>,
     /// Whether the crafting player is connected via Bedrock Edition (which bypasses `CraftItemEvent`).
     pub is_bedrock: bool,
@@ -151,12 +151,12 @@ pub struct CraftingSession {
 pub struct Runtime {
     /// Pumpkin server handle.
     pub server: Server,
-    /// Plugin data directory (`plugins/stonywaystones/`).
+    /// Plugin data directory (`plugins/stonyobelisks/`).
     pub data_dir: PathBuf,
     /// Policy settings captured when permissions were registered at `on_load`.
     pub boot_policy: PolicyConfig,
     /// Core domain & persistence service (never hold this lock across `.await`).
-    pub service: Mutex<WaystoneService>,
+    pub service: Mutex<ObeliskService>,
     /// Open Chest GUI sessions keyed by player UUID.
     pub guis: Mutex<HashMap<Uuid, GuiSession>>,
     /// Players currently transitioning between GUI screens (prevents `OnInventoryClose` from wiping the new session).
@@ -169,20 +169,20 @@ pub struct Runtime {
     pub crafting_sessions: Mutex<HashMap<Uuid, CraftingSession>>,
     /// Last combat damage timestamp (epoch secs) keyed by player UUID.
     pub combat_tags: Mutex<HashMap<Uuid, i64>>,
-    /// Last Warp Plate trigger timestamp (epoch secs) keyed by player UUID.
+    /// Last Link Plate trigger timestamp (epoch secs) keyed by player UUID.
     pub plate_cooldowns: Mutex<HashMap<Uuid, i64>>,
-    /// Per-player debounce timestamp (epoch ms) for Bound Scroll binding.
+    /// Per-player debounce timestamp (epoch ms) for Bound Pearl binding.
     pub bind_debounce_ms: Mutex<HashMap<Uuid, u128>>,
     /// Active stand-still teleport warmups keyed by player UUID.
     pub warmups: Mutex<HashMap<Uuid, PendingWarmup>>,
 }
 
 impl Runtime {
-    /// Creates a new `Runtime` backed by `<data_dir>/waystones.json`.
+    /// Creates a new `Runtime` backed by `<data_dir>/obelisks.json`.
     pub fn new(server: Server, config: Config, data_dir: PathBuf) -> Result<Self> {
-        let store_path = data_dir.join("waystones.json");
+        let store_path = data_dir.join("obelisks.json");
         let boot_policy = config.policy.clone();
-        let service = WaystoneService::load(store_path, config)?;
+        let service = ObeliskService::load(store_path, config)?;
         Ok(Self {
             server,
             data_dir,
@@ -278,7 +278,7 @@ impl Runtime {
         }
     }
 
-    /// Checks `stonywaystones:command.warp` with `[policy].allow_command_warp`.
+    /// Checks `stonyobelisks:command.warp` with `[policy].allow_command_warp`.
     pub async fn can_command_warp(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -294,7 +294,7 @@ impl Runtime {
         .await
     }
 
-    /// Checks `stonywaystones:command.menu` with `[policy].allow_command_menu`.
+    /// Checks `stonyobelisks:command.menu` with `[policy].allow_command_menu`.
     pub async fn can_command_menu(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -310,7 +310,7 @@ impl Runtime {
         .await
     }
 
-    /// Checks `stonywaystones:visibility.public` with `[policy].allow_public_visibility`.
+    /// Checks `stonyobelisks:visibility.public` with `[policy].allow_public_visibility`.
     pub async fn can_public_visibility(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -326,7 +326,7 @@ impl Runtime {
         .await
     }
 
-    /// Checks `stonywaystones:edit.visibility` with `[policy].allow_edit_visibility`.
+    /// Checks `stonyobelisks:edit.visibility` with `[policy].allow_edit_visibility`.
     pub async fn can_edit_visibility(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -342,7 +342,7 @@ impl Runtime {
         .await
     }
 
-    /// Checks `stonywaystones:edit.protection` with `[policy].allow_edit_protection`.
+    /// Checks `stonyobelisks:edit.protection` with `[policy].allow_edit_protection`.
     pub async fn can_edit_protection(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -358,7 +358,7 @@ impl Runtime {
         .await
     }
 
-    /// Checks `stonywaystones:edit.share` with `[policy].allow_edit_share`.
+    /// Checks `stonyobelisks:edit.share` with `[policy].allow_edit_share`.
     pub async fn can_edit_share(&self, player: &Player) -> bool {
         let current = self
             .service
@@ -386,21 +386,21 @@ impl Runtime {
             .unwrap_or((true, true))
     }
 
-    /// Returns whether scrolls waive XP level costs according to active config.
+    /// Returns whether activators waive XP level costs according to active config.
     #[must_use]
-    pub fn scrolls_waive_xp(&self) -> bool {
+    pub fn activators_waive_xp(&self) -> bool {
         self.service
             .lock()
-            .map(|s| s.config().travel.scrolls_waive_xp)
+            .map(|s| s.config().travel.activators_waive_xp)
             .unwrap_or(true)
     }
 
-    /// Returns whether stepping on Warp Plates charges XP levels according to active config.
+    /// Returns whether stepping on Link Plates charges XP levels according to active config.
     #[must_use]
-    pub fn warp_plates_cost_xp(&self) -> bool {
+    pub fn link_plates_cost_xp(&self) -> bool {
         self.service
             .lock()
-            .map(|s| s.config().travel.warp_plates_cost_xp)
+            .map(|s| s.config().travel.link_plates_cost_xp)
             .unwrap_or(false)
     }
 
@@ -558,7 +558,7 @@ impl Runtime {
         &self,
         player: &Player,
         target_id: Uuid,
-        used_warp_stone: bool,
+        used_lodestar: bool,
         item_waives_xp: bool,
     ) -> Result<()> {
         let player_uuid = Self::uuid_of(player);
@@ -603,9 +603,9 @@ impl Runtime {
                 .lock()
                 .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
             let _ = svc.evaluate_travel(&req)?;
-            svc.get_waystone(target_id)
+            svc.get_obelisk(target_id)
                 .map(|w| w.name.clone())
-                .ok_or(Error::WaystoneNotFound)?
+                .ok_or(Error::ObeliskNotFound)?
         };
 
         if warmup_secs > 0 && !bypass.cooldown {
@@ -617,7 +617,7 @@ impl Runtime {
                         target_id,
                         origin_pos,
                         execute_at,
-                        used_warp_stone,
+                        used_lodestar,
                         item_waives_xp,
                     },
                 );
@@ -625,13 +625,13 @@ impl Runtime {
             Self::send_player(
                 player,
                 &format!(
-                    "&6[SW]&r &eChanneling warp to &f{target_name}&e — stand still for &f{warmup_secs}s&e..."
+                    "&6[SO]&r &eChanneling warp to &f{target_name}&e — stand still for &f{warmup_secs}s&e..."
                 ),
             );
             return Ok(());
         }
 
-        self.execute_warp_now(player, target_id, used_warp_stone, item_waives_xp)
+        self.execute_warp_now(player, target_id, used_lodestar, item_waives_xp)
             .await
     }
 
@@ -640,14 +640,14 @@ impl Runtime {
         &self,
         player: &Player,
         target_id: Uuid,
-        used_warp_stone: bool,
+        used_lodestar: bool,
         item_waives_xp: bool,
     ) -> Result<()> {
         let player_uuid = Self::uuid_of(player);
         let player_name = player.get_name();
         let bypass = self.travel_bypass_for(player, item_waives_xp).await;
 
-        let (radius, teleport_vehicle, warp_stone_cd_secs) = {
+        let (radius, teleport_vehicle, lodestar_cd_secs) = {
             let svc = self
                 .service
                 .lock()
@@ -655,7 +655,7 @@ impl Runtime {
             (
                 svc.config().travel.monster_check_radius,
                 svc.config().travel.teleport_ridden_vehicle,
-                svc.config().travel.warp_stone_cooldown_seconds,
+                svc.config().travel.lodestar_cooldown_seconds,
             )
         };
 
@@ -681,16 +681,16 @@ impl Runtime {
             bypass,
         };
 
-        let (cost, target_ws): (_, Waystone) = {
+        let (cost, target_ws): (_, Obelisk) = {
             let svc = self
                 .service
                 .lock()
                 .map_err(|_| Error::Storage("service lock poisoned".to_owned()))?;
             let cost = svc.evaluate_travel(&req)?;
             let ws = svc
-                .get_waystone(target_id)
+                .get_obelisk(target_id)
                 .cloned()
-                .ok_or(Error::WaystoneNotFound)?;
+                .ok_or(Error::ObeliskNotFound)?;
             (cost, ws)
         };
 
@@ -747,25 +747,19 @@ impl Runtime {
         } else if left_vehicle_cross_dim {
             Self::send_player(
                 player,
-                "&6[SW]&r &7Your mount stayed behind in the previous dimension.",
+                "&6[SO]&r &7Your mount stayed behind in the previous dimension.",
             );
         }
 
-        if used_warp_stone && !bypass.cooldown && warp_stone_cd_secs > 0 {
+        if used_lodestar && !bypass.cooldown && lodestar_cd_secs > 0 {
             player.set_item_cooldown(
                 "minecraft:amethyst_shard",
-                (warp_stone_cd_secs * 20).min(i32::MAX as u64) as i32,
+                (lodestar_cd_secs * 20).min(i32::MAX as u64) as i32,
             );
         }
 
         if let Ok(mut svc) = self.service.lock() {
-            let _ = svc.record_warp(
-                player_uuid,
-                &player_name,
-                target_ws.id,
-                now,
-                used_warp_stone,
-            );
+            let _ = svc.record_warp(player_uuid, &player_name, target_ws.id, now, used_lodestar);
         }
 
         monument::play_warp_fx(player, landing, particles, sounds);
@@ -836,12 +830,12 @@ impl Runtime {
                 .execute_warp_now(
                     &player,
                     warmup.target_id,
-                    warmup.used_warp_stone,
+                    warmup.used_lodestar,
                     warmup.item_waives_xp,
                 )
                 .await
             {
-                Self::send_player(&player, &format!("&6[SW]&r &cWarp cancelled: {err}"));
+                Self::send_player(&player, &format!("&6[SO]&r &cWarp cancelled: {err}"));
             }
         }
 
@@ -868,31 +862,29 @@ impl Runtime {
         }
     }
 
-    /// Rebuilds all physical Waystone monuments, TextDisplay nameplates, and Warp Plate blocks/holograms.
+    /// Rebuilds all physical Obelisk monuments, TextDisplay nameplates, and Link Plate blocks/holograms.
     ///
-    /// Returns `(waystones_rebuilt, warp_plates_rebuilt, skipped_unloaded)`.
+    /// Returns `(obelisks_rebuilt, link_plates_rebuilt, skipped_unloaded)`.
     pub async fn rebuild_all_monuments(&self) -> (usize, usize, usize) {
-        let (waystones, plates, ws_names, display_nameplates, display_plate_nameplates) = {
+        let (obelisks, plates, ws_names, display_nameplates, display_plate_nameplates) = {
             let Ok(svc) = self.service.lock() else {
                 return (0, 0, 0);
             };
-            let ws_names: HashMap<Uuid, String> = svc
-                .all_waystones()
-                .map(|w| (w.id, w.name.clone()))
-                .collect();
+            let ws_names: HashMap<Uuid, String> =
+                svc.all_obelisks().map(|w| (w.id, w.name.clone())).collect();
             (
-                svc.all_waystones().cloned().collect::<Vec<_>>(),
-                svc.all_warp_plates().cloned().collect::<Vec<_>>(),
+                svc.all_obelisks().cloned().collect::<Vec<_>>(),
+                svc.all_link_plates().cloned().collect::<Vec<_>>(),
                 ws_names,
                 svc.config().general.display_nameplates,
-                svc.config().general.display_warp_plate_nameplates,
+                svc.config().general.display_link_plate_nameplates,
             )
         };
 
         let mut rebuilt_ws = 0usize;
         let mut rebuilt_plates = 0usize;
         let mut skipped = 0usize;
-        for ws in waystones {
+        for ws in obelisks {
             let Some(world) = monument::find_world(&self.server, &ws.pos.coord.world) else {
                 skipped += 1;
                 continue;
@@ -910,15 +902,15 @@ impl Runtime {
                 skipped += 1;
                 continue;
             };
-            monument::build_warp_plate_block(&world, &plate).await;
+            monument::build_link_plate_block(&world, &plate).await;
             let target_name = plate
-                .target_waystone
+                .target_obelisk
                 .and_then(|id| ws_names.get(&id).map(String::as_str));
             let show = display_plate_nameplates && plate.show_hologram;
             let new_np =
-                monument::sync_warp_plate_nameplate(&world, &plate, target_name, show).await;
+                monument::sync_link_plate_nameplate(&world, &plate, target_name, show).await;
             if let Ok(mut svc) = self.service.lock() {
-                let _ = svc.set_warp_plate_nameplate_uuid(plate.id, new_np);
+                let _ = svc.set_link_plate_nameplate_uuid(plate.id, new_np);
             }
             rebuilt_plates += 1;
         }

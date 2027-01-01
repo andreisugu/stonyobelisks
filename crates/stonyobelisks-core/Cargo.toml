@@ -1,6 +1,6 @@
 [package]
-name = "stonywaystones-core"
-description = "Clean-room Waystones domain model, travel rules, config, and atomic persistence"
+name = "stonyobelisks-core"
+description = "Clean-room Obelisks domain model, travel rules, config, and atomic persistence"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

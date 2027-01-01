@@ -1,34 +1,34 @@
-//! Domain and persistence errors for StonyWaystones.
+//! Domain and persistence errors for StonyObelisks.
 
 use thiserror::Error;
 
 /// Convenience result alias for core operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// User-facing and persistence errors produced by `stonywaystones-core`.
+/// User-facing and persistence errors produced by `stonyobelisks-core`.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// Requested waystone could not be found.
+    /// Requested obelisk could not be found.
     #[error("obelisk not found")]
-    WaystoneNotFound,
+    ObeliskNotFound,
 
-    /// Requested warp plate could not be found.
+    /// Requested link plate could not be found.
     #[error("link plate not found")]
-    WarpPlateNotFound,
+    LinkPlateNotFound,
 
     /// Name failed validation (empty, too long, or invalid characters).
     #[error("invalid name: {0}")]
     InvalidName(String),
 
-    /// Another waystone with the same normalized name already exists.
+    /// Another obelisk with the same normalized name already exists.
     #[error("a obelisk named '{0}' already exists")]
     DuplicateName(String),
 
-    /// Waystone cannot be placed here (limit, distance, dimension, or space).
+    /// Obelisk cannot be placed here (limit, distance, dimension, or space).
     #[error("{0}")]
     PlacementDenied(String),
 
-    /// Player is not allowed to modify or break this waystone.
+    /// Player is not allowed to modify or break this obelisk.
     #[error("{0}")]
     AccessDenied(String),
 

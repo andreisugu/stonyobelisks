@@ -12,9 +12,9 @@ pub fn load_snapshot(path: &Path) -> Result<StoreSnapshot> {
         return Ok(StoreSnapshot::default());
     }
     let raw = fs::read_to_string(path)
-        .map_err(|e| Error::Storage(format!("failed to read waystones store: {e}")))?;
+        .map_err(|e| Error::Storage(format!("failed to read obelisks store: {e}")))?;
     let snapshot: StoreSnapshot = serde_json::from_str(&raw)
-        .map_err(|e| Error::Storage(format!("failed to parse waystones store JSON: {e}")))?;
+        .map_err(|e| Error::Storage(format!("failed to parse obelisks store JSON: {e}")))?;
     if snapshot.schema_version == 0 || snapshot.schema_version > SCHEMA_VERSION {
         return Err(Error::Storage(format!(
             "unsupported store schema_version {} (supported: 1..={SCHEMA_VERSION})",

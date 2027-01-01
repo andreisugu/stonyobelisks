@@ -1,4 +1,4 @@
-//! Deep domain service encapsulating all StonyWaystones business rules and persistence.
+//! Deep domain service encapsulating all StonyObelisks business rules and persistence.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -8,18 +8,18 @@ use uuid::Uuid;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::model::{
-    BlockCoord, DimensionPos, PlayerProfile, StoreSnapshot, Visibility, WarpPlate,
-    WarpPlateVariant, Waystone, WaystoneVariant, sanitize_name,
+    BlockCoord, DimensionPos, LinkPlate, LinkPlateVariant, Obelisk, ObeliskVariant, PlayerProfile,
+    StoreSnapshot, Visibility, sanitize_name,
 };
 use crate::storage;
 
-/// Request parameters for placing a new Waystone.
+/// Request parameters for placing a new Obelisk.
 #[derive(Debug, Clone)]
 pub struct PlaceCheck {
     /// Proposed name (`None` generates a sequential default name).
     pub name: Option<String>,
     /// Architectural variant.
-    pub variant: WaystoneVariant,
+    pub variant: ObeliskVariant,
     /// Base block position and placement yaw.
     pub pos: DimensionPos,
     /// GUI icon item key (e.g. from the pedestal block underneath, or variant default).
@@ -47,13 +47,13 @@ pub struct TravelBypass {
     pub dimension: bool,
     /// Bypass combat-tag and nearby-monster restrictions.
     pub combat: bool,
-    /// Manager override (can warp to any waystone regardless of visibility).
+    /// Manager override (can warp to any obelisk regardless of visibility).
     pub manager: bool,
-    /// Scroll or special item that waives XP cost.
+    /// Activator or special item that waives XP cost.
     pub item_waives_xp: bool,
 }
 
-/// Parameters describing a player attempting to warp to a Waystone.
+/// Parameters describing a player attempting to warp to an Obelisk.
 #[derive(Debug, Clone)]
 pub struct TravelRequest {
     /// Traveling player's UUID.
@@ -62,7 +62,7 @@ pub struct TravelRequest {
     pub player_name: String,
     /// Player's current block coordinate.
     pub origin: BlockCoord,
-    /// Destination Waystone UUID.
+    /// Destination Obelisk UUID.
     pub target_id: Uuid,
     /// Player's current XP level.
     pub player_xp_levels: u32,
@@ -100,7 +100,7 @@ pub struct PageSlice<T> {
     pub total_items: usize,
 }
 
-/// Direction for reordering a waystone in a player's personal list.
+/// Direction for reordering a obelisk in a player's personal list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReorderAction {
     /// Move one slot closer to the front.
@@ -111,15 +111,15 @@ pub enum ReorderAction {
     Top,
 }
 
-/// Stateful service managing all Waystones, Warp Plates, Player Profiles, and atomic persistence.
+/// Stateful service managing all Obelisks, Link Plates, Player Profiles, and atomic persistence.
 #[derive(Debug)]
-pub struct WaystoneService {
+pub struct ObeliskService {
     config: Config,
     snapshot: StoreSnapshot,
     store_path: PathBuf,
 }
 
-impl WaystoneService {
+impl ObeliskService {
     /// Loads (or initializes) a service backed by `store_path`.
     pub fn load(store_path: PathBuf, config: Config) -> Result<Self> {
         let snapshot = storage::load_snapshot(&store_path)?;
@@ -146,7 +146,7 @@ impl WaystoneService {
         &self.config
     }
 
-    /// Replaces the active configuration (used by `/sws reload`).
+    /// Replaces the active configuration (used by `/so reload`).
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
     }
@@ -163,16 +163,16 @@ impl WaystoneService {
         &self.store_path
     }
 
-    /// Number of placed waystones.
+    /// Number of placed obelisks.
     #[must_use]
-    pub fn waystone_count(&self) -> usize {
-        self.snapshot.waystones.len()
+    pub fn obelisk_count(&self) -> usize {
+        self.snapshot.obelisks.len()
     }
 
-    /// Number of placed warp plates.
+    /// Number of placed link plates.
     #[must_use]
-    pub fn warp_plate_count(&self) -> usize {
-        self.snapshot.warp_plates.len()
+    pub fn link_plate_count(&self) -> usize {
+        self.snapshot.link_plates.len()
     }
 
     /// Number of tracked player profiles.
@@ -181,73 +181,73 @@ impl WaystoneService {
         self.snapshot.players.len()
     }
 
-    /// Iterates over all waystones.
-    pub fn all_waystones(&self) -> impl Iterator<Item = &Waystone> {
-        self.snapshot.waystones.values()
+    /// Iterates over all obelisks.
+    pub fn all_obelisks(&self) -> impl Iterator<Item = &Obelisk> {
+        self.snapshot.obelisks.values()
     }
 
-    /// Iterates over all warp plates.
-    pub fn all_warp_plates(&self) -> impl Iterator<Item = &WarpPlate> {
-        self.snapshot.warp_plates.values()
+    /// Iterates over all link plates.
+    pub fn all_link_plates(&self) -> impl Iterator<Item = &LinkPlate> {
+        self.snapshot.link_plates.values()
     }
 
-    /// Looks up a waystone by UUID.
+    /// Looks up a obelisk by UUID.
     #[must_use]
-    pub fn get_waystone(&self, id: Uuid) -> Option<&Waystone> {
-        self.snapshot.waystones.get(&id)
+    pub fn get_obelisk(&self, id: Uuid) -> Option<&Obelisk> {
+        self.snapshot.obelisks.get(&id)
     }
 
-    /// Looks up a waystone occupying either the base or top block at `coord`.
+    /// Looks up a obelisk occupying either the base or top block at `coord`.
     #[must_use]
-    pub fn waystone_at(&self, coord: &BlockCoord) -> Option<&Waystone> {
+    pub fn obelisk_at(&self, coord: &BlockCoord) -> Option<&Obelisk> {
         self.snapshot
-            .waystones
+            .obelisks
             .values()
             .find(|ws| ws.occupies(coord))
     }
 
-    /// Looks up a waystone by case-insensitive exact name.
+    /// Looks up a obelisk by case-insensitive exact name.
     #[must_use]
-    pub fn waystone_by_name(&self, name: &str) -> Option<&Waystone> {
+    pub fn obelisk_by_name(&self, name: &str) -> Option<&Obelisk> {
         let needle = name.trim();
         self.snapshot
-            .waystones
+            .obelisks
             .values()
             .find(|ws| ws.name.eq_ignore_ascii_case(needle))
     }
 
-    /// Looks up a warp plate by UUID.
+    /// Looks up a link plate by UUID.
     #[must_use]
-    pub fn get_warp_plate(&self, id: Uuid) -> Option<&WarpPlate> {
-        self.snapshot.warp_plates.get(&id)
+    pub fn get_link_plate(&self, id: Uuid) -> Option<&LinkPlate> {
+        self.snapshot.link_plates.get(&id)
     }
 
-    /// Looks up a warp plate at `coord`.
+    /// Looks up a link plate at `coord`.
     #[must_use]
-    pub fn warp_plate_at(&self, coord: &BlockCoord) -> Option<&WarpPlate> {
+    pub fn link_plate_at(&self, coord: &BlockCoord) -> Option<&LinkPlate> {
         self.snapshot
-            .warp_plates
+            .link_plates
             .values()
             .find(|p| &p.pos.coord == coord)
     }
 
-    /// Looks up a warp plate by case-insensitive exact name.
+    /// Looks up a link plate by case-insensitive exact name.
     #[must_use]
-    pub fn warp_plate_by_name(&self, name: &str) -> Option<&WarpPlate> {
+    pub fn link_plate_by_name(&self, name: &str) -> Option<&LinkPlate> {
         let needle = name.trim();
         self.snapshot
-            .warp_plates
+            .link_plates
             .values()
             .find(|p| p.name.eq_ignore_ascii_case(needle))
     }
 
-    /// Returns all warp plates currently linked to `waystone_id`.
+    /// Returns all link plates currently linked to `obelisk_id`.
     #[must_use]
-    pub fn warp_plates_targeting(&self, waystone_id: Uuid) -> Vec<WarpPlate> {
+    pub fn link_plates_targeting(&self, obelisk_id: Uuid) -> Vec<LinkPlate> {
         self.snapshot
-            .warp_plates
+            .link_plates
             .values()
-            .filter(|p| p.target_waystone == Some(waystone_id))
+            .filter(|p| p.target_obelisk == Some(obelisk_id))
             .cloned()
             .collect()
     }
@@ -308,8 +308,8 @@ impl WaystoneService {
             .any(|b| b == &norm)
     }
 
-    /// Places and persists a new Waystone after running all validation checks.
-    pub fn place_waystone(&mut self, req: PlaceCheck) -> Result<Waystone> {
+    /// Places and persists a new Obelisk after running all validation checks.
+    pub fn place_obelisk(&mut self, req: PlaceCheck) -> Result<Obelisk> {
         if !req.is_manager && self.is_dimension_blacklisted(&req.pos.coord.world) {
             return Err(Error::PlacementDenied(format!(
                 "obelisks cannot be placed in dimension '{}'",
@@ -320,7 +320,7 @@ impl WaystoneService {
         if !req.is_manager
             && !req.bypass_limit
             && self.config.limits.max_server_total > 0
-            && self.snapshot.waystones.len() >= self.config.limits.max_server_total
+            && self.snapshot.obelisks.len() >= self.config.limits.max_server_total
         {
             return Err(Error::PlacementDenied(format!(
                 "server obelisk limit ({}) has been reached",
@@ -335,7 +335,7 @@ impl WaystoneService {
         {
             let owned = self
                 .snapshot
-                .waystones
+                .obelisks
                 .values()
                 .filter(|ws| ws.owner_uuid == Some(owner))
                 .count();
@@ -349,10 +349,10 @@ impl WaystoneService {
 
         let base = &req.pos.coord;
         let top = base.above();
-        if self.waystone_at(base).is_some()
-            || self.waystone_at(&top).is_some()
-            || self.warp_plate_at(base).is_some()
-            || self.warp_plate_at(&top).is_some()
+        if self.obelisk_at(base).is_some()
+            || self.obelisk_at(&top).is_some()
+            || self.link_plate_at(base).is_some()
+            || self.link_plate_at(&top).is_some()
         {
             return Err(Error::PlacementDenied(
                 "another obelisk or link plate already occupies this space".to_owned(),
@@ -361,7 +361,7 @@ impl WaystoneService {
 
         if !req.is_manager && self.config.limits.min_distance_blocks > 0 {
             let min_dist = f64::from(self.config.limits.min_distance_blocks);
-            for existing in self.snapshot.waystones.values() {
+            for existing in self.snapshot.obelisks.values() {
                 if let Some(dist) = base.horizontal_distance(&existing.pos.coord)
                     && dist < min_dist
                 {
@@ -378,7 +378,7 @@ impl WaystoneService {
         let name = match req.name {
             Some(raw) if !raw.trim().is_empty() => {
                 let clean = sanitize_name(&raw)?;
-                if self.waystone_by_name(&clean).is_some() {
+                if self.obelisk_by_name(&clean).is_some() {
                     return Err(Error::DuplicateName(clean));
                 }
                 clean
@@ -392,7 +392,7 @@ impl WaystoneService {
             .unwrap_or_else(|| req.variant.item_material().to_owned());
 
         let id = Uuid::new_v4();
-        let waystone = Waystone {
+        let obelisk = Obelisk {
             id,
             name,
             variant: req.variant,
@@ -409,7 +409,7 @@ impl WaystoneService {
             uses: 0,
         };
 
-        self.snapshot.waystones.insert(id, waystone.clone());
+        self.snapshot.obelisks.insert(id, obelisk.clone());
 
         if self.config.general.auto_discover_on_place
             && let Some(owner) = req.owner_uuid
@@ -423,20 +423,20 @@ impl WaystoneService {
             if !profile.discovered.contains(&id) {
                 profile.discovered.push(id);
             }
-            profile.last_waystone = Some(id);
+            profile.last_obelisk = Some(id);
         }
 
         self.commit()?;
-        Ok(waystone)
+        Ok(obelisk)
     }
 
-    /// Records the active floating `TextDisplay` entity UUID for a waystone.
+    /// Records the active floating `TextDisplay` entity UUID for a obelisk.
     pub fn set_nameplate_uuid(&mut self, id: Uuid, entity_uuid: Option<Uuid>) -> Result<()> {
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if ws.nameplate_entity_uuid != entity_uuid {
             ws.nameplate_entity_uuid = entity_uuid;
             self.commit()?;
@@ -444,17 +444,17 @@ impl WaystoneService {
         Ok(())
     }
 
-    /// Records the active floating `TextDisplay` entity UUID for a warp plate.
-    pub fn set_warp_plate_nameplate_uuid(
+    /// Records the active floating `TextDisplay` entity UUID for a link plate.
+    pub fn set_link_plate_nameplate_uuid(
         &mut self,
         id: Uuid,
         entity_uuid: Option<Uuid>,
     ) -> Result<()> {
         let plate = self
             .snapshot
-            .warp_plates
+            .link_plates
             .get_mut(&id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         if plate.nameplate_entity_uuid != entity_uuid {
             plate.nameplate_entity_uuid = entity_uuid;
             self.commit()?;
@@ -464,19 +464,19 @@ impl WaystoneService {
 
     /// Returns whether `player_uuid` can edit attributes (rename, visibility, protection, sharing, hologram).
     #[must_use]
-    pub fn can_edit(&self, ws: &Waystone, player_uuid: Uuid, is_manager: bool) -> bool {
+    pub fn can_edit(&self, ws: &Obelisk, player_uuid: Uuid, is_manager: bool) -> bool {
         is_manager || ws.owner_uuid == Some(player_uuid)
     }
 
-    /// Returns whether `player_uuid` can edit/link/toggle a Warp Plate.
+    /// Returns whether `player_uuid` can edit/link/toggle a Link Plate.
     #[must_use]
-    pub fn can_edit_plate(&self, plate: &WarpPlate, player_uuid: Uuid, is_manager: bool) -> bool {
+    pub fn can_edit_plate(&self, plate: &LinkPlate, player_uuid: Uuid, is_manager: bool) -> bool {
         is_manager || plate.owner_uuid == Some(player_uuid)
     }
 
     /// Returns whether `player_uuid` is allowed to break/remove `ws`.
     #[must_use]
-    pub fn can_break(&self, ws: &Waystone, player_uuid: Uuid, is_manager: bool) -> bool {
+    pub fn can_break(&self, ws: &Obelisk, player_uuid: Uuid, is_manager: bool) -> bool {
         !ws.protected || is_manager || ws.owner_uuid == Some(player_uuid)
     }
 
@@ -484,7 +484,7 @@ impl WaystoneService {
     #[must_use]
     pub fn can_see(
         &self,
-        ws: &Waystone,
+        ws: &Obelisk,
         player_uuid: Uuid,
         player_name: &str,
         is_manager: bool,
@@ -506,15 +506,15 @@ impl WaystoneService {
         }
     }
 
-    /// Marks `waystone_id` as discovered by `player_uuid`. Returns `true` if this is a brand-new discovery.
+    /// Marks `obelisk_id` as discovered by `player_uuid`. Returns `true` if this is a brand-new discovery.
     pub fn discover(
         &mut self,
         player_uuid: Uuid,
         username: &str,
-        waystone_id: Uuid,
+        obelisk_id: Uuid,
     ) -> Result<bool> {
-        if !self.snapshot.waystones.contains_key(&waystone_id) {
-            return Err(Error::WaystoneNotFound);
+        if !self.snapshot.obelisks.contains_key(&obelisk_id) {
+            return Err(Error::ObeliskNotFound);
         }
         let profile = self
             .snapshot
@@ -522,33 +522,33 @@ impl WaystoneService {
             .entry(player_uuid)
             .or_insert_with(|| PlayerProfile::new(player_uuid, username));
         profile.username = username.to_owned();
-        profile.last_waystone = Some(waystone_id);
-        let newly_discovered = if profile.discovered.contains(&waystone_id) {
+        profile.last_obelisk = Some(obelisk_id);
+        let newly_discovered = if profile.discovered.contains(&obelisk_id) {
             false
         } else {
-            profile.discovered.push(waystone_id);
+            profile.discovered.push(obelisk_id);
             true
         };
         self.commit()?;
         Ok(newly_discovered)
     }
 
-    /// Returns visible waystones sorted for `player_uuid` (pinned → custom order → public first → name).
+    /// Returns visible obelisks sorted for `player_uuid` (pinned → custom order → public first → name).
     #[must_use]
-    pub fn visible_waystones_for(
+    pub fn visible_obelisks_for(
         &self,
         player_uuid: Uuid,
         player_name: &str,
         is_manager: bool,
         exclude_id: Option<Uuid>,
         include_hidden: bool,
-    ) -> Vec<Waystone> {
+    ) -> Vec<Obelisk> {
         let profile = self.snapshot.players.get(&player_uuid);
         let public_first = self.config.general.public_first_in_gui;
 
-        let mut list: Vec<Waystone> = self
+        let mut list: Vec<Obelisk> = self
             .snapshot
-            .waystones
+            .obelisks
             .values()
             .filter(|ws| {
                 if exclude_id == Some(ws.id) {
@@ -621,9 +621,9 @@ impl WaystoneService {
     pub fn evaluate_travel(&self, req: &TravelRequest) -> Result<TravelCost> {
         let target = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&req.target_id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
 
         if !self.can_see(
             target,
@@ -743,16 +743,16 @@ impl WaystoneService {
         }
     }
 
-    /// Records a completed teleport (updates player's cooldown, last waystone, and waystone usage counter).
+    /// Records a completed teleport (updates player's cooldown, last obelisk, and obelisk usage counter).
     pub fn record_warp(
         &mut self,
         player_uuid: Uuid,
         username: &str,
         target_id: Uuid,
         now_epoch: i64,
-        used_warp_stone: bool,
+        used_lodestar: bool,
     ) -> Result<()> {
-        if let Some(ws) = self.snapshot.waystones.get_mut(&target_id) {
+        if let Some(ws) = self.snapshot.obelisks.get_mut(&target_id) {
             ws.uses = ws.uses.saturating_add(1);
         }
         let profile = self
@@ -761,37 +761,37 @@ impl WaystoneService {
             .entry(player_uuid)
             .or_insert_with(|| PlayerProfile::new(player_uuid, username));
         profile.username = username.to_owned();
-        profile.last_waystone = Some(target_id);
+        profile.last_obelisk = Some(target_id);
         profile.last_warp_at = now_epoch;
-        if used_warp_stone {
-            profile.warp_stone_cooldown_until =
-                now_epoch.saturating_add(self.config.travel.warp_stone_cooldown_seconds as i64);
+        if used_lodestar {
+            profile.lodestar_cooldown_until =
+                now_epoch.saturating_add(self.config.travel.lodestar_cooldown_seconds as i64);
         }
         self.commit()?;
         Ok(())
     }
 
-    /// Checks whether a player's Warp Stone is currently on cooldown, returning remaining seconds if so.
+    /// Checks whether a player's Lodestar is currently on cooldown, returning remaining seconds if so.
     #[must_use]
-    pub fn warp_stone_remaining_cooldown(&self, player_uuid: Uuid, now_epoch: i64) -> u64 {
+    pub fn lodestar_remaining_cooldown(&self, player_uuid: Uuid, now_epoch: i64) -> u64 {
         self.snapshot.players.get(&player_uuid).map_or(0, |p| {
-            p.warp_stone_cooldown_until.saturating_sub(now_epoch).max(0) as u64
+            p.lodestar_cooldown_until.saturating_sub(now_epoch).max(0) as u64
         })
     }
 
-    /// Renames a waystone after validating ownership and uniqueness.
-    pub fn rename_waystone(
+    /// Renames a obelisk after validating ownership and uniqueness.
+    pub fn rename_obelisk(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         new_name: &str,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -800,35 +800,35 @@ impl WaystoneService {
             ));
         }
         let clean = sanitize_name(new_name)?;
-        if let Some(existing) = self.waystone_by_name(&clean)
+        if let Some(existing) = self.obelisk_by_name(&clean)
             && existing.id != id
         {
             return Err(Error::DuplicateName(clean));
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         ws.name = clean;
         let updated = ws.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Updates a waystone's visibility.
+    /// Updates a obelisk's visibility.
     pub fn set_visibility(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         visibility: Visibility,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -838,23 +838,23 @@ impl WaystoneService {
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         ws.visibility = visibility;
         let updated = ws.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Updates a waystone's GUI icon item registry key (normalizes `minecraft:` prefix).
+    /// Updates a obelisk's GUI icon item registry key (normalizes `minecraft:` prefix).
     pub fn set_icon(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         icon_item: &str,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let trimmed = icon_item.trim().to_ascii_lowercase();
         if trimmed.is_empty() || trimmed == "air" || trimmed == "minecraft:air" {
             return Err(Error::InvalidName(
@@ -868,9 +868,9 @@ impl WaystoneService {
         };
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -880,28 +880,28 @@ impl WaystoneService {
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         ws.icon_item = normalized;
         let updated = ws.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Updates a waystone's protection flag.
+    /// Updates a obelisk's protection flag.
     pub fn set_protected(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         protected: bool,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -911,28 +911,28 @@ impl WaystoneService {
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         ws.protected = protected;
         let updated = ws.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Updates whether a waystone displays its floating hologram.
+    /// Updates whether a obelisk displays its floating hologram.
     pub fn set_show_hologram(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         show: bool,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -942,28 +942,28 @@ impl WaystoneService {
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         ws.show_hologram = show;
         let updated = ws.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Updates whether a warp plate displays its floating hologram.
-    pub fn set_warp_plate_show_hologram(
+    /// Updates whether a link plate displays its floating hologram.
+    pub fn set_link_plate_show_hologram(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         show: bool,
-    ) -> Result<WarpPlate> {
+    ) -> Result<LinkPlate> {
         let current = self
             .snapshot
-            .warp_plates
+            .link_plates
             .get(&id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit_plate(current, actor, is_manager)
         {
@@ -973,16 +973,16 @@ impl WaystoneService {
         }
         let plate = self
             .snapshot
-            .warp_plates
+            .link_plates
             .get_mut(&id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         plate.show_hologram = show;
         let updated = plate.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Adds a player username to a waystone's `shared_with` list (case-insensitive deduplication).
+    /// Adds a player username to a obelisk's `shared_with` list (case-insensitive deduplication).
     pub fn share_add(
         &mut self,
         id: Uuid,
@@ -993,9 +993,9 @@ impl WaystoneService {
         let clean = sanitize_name(target_player)?;
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -1003,12 +1003,12 @@ impl WaystoneService {
                 "only the obelisk owner or a manager can manage sharing".to_owned(),
             ));
         }
-        let max_shared = self.config.limits.max_shared_per_waystone;
+        let max_shared = self.config.limits.max_shared_per_obelisk;
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if ws
             .shared_with
             .iter()
@@ -1026,7 +1026,7 @@ impl WaystoneService {
         Ok(true)
     }
 
-    /// Removes a player username from a waystone's `shared_with` list.
+    /// Removes a player username from a obelisk's `shared_with` list.
     pub fn share_remove(
         &mut self,
         id: Uuid,
@@ -1037,9 +1037,9 @@ impl WaystoneService {
         let needle = target_player.trim();
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid
             && !self.can_edit(current, actor, is_manager)
         {
@@ -1049,9 +1049,9 @@ impl WaystoneService {
         }
         let ws = self
             .snapshot
-            .waystones
+            .obelisks
             .get_mut(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         let before = ws.shared_with.len();
         ws.shared_with.retain(|p| !p.eq_ignore_ascii_case(needle));
         let removed = ws.shared_with.len() != before;
@@ -1061,39 +1061,39 @@ impl WaystoneService {
         Ok(removed)
     }
 
-    /// Removes a waystone via a physical break (`can_break`: allows non-owners if unprotected).
-    pub fn remove_waystone(
+    /// Removes a obelisk via a physical break (`can_break`: allows non-owners if unprotected).
+    pub fn remove_obelisk(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
-    ) -> Result<Waystone> {
-        self.remove_waystone_inner(id, actor_uuid, is_manager, true)
+    ) -> Result<Obelisk> {
+        self.remove_obelisk_inner(id, actor_uuid, is_manager, true)
     }
 
-    /// Removes a waystone via a remote command (`/sws remove`), strictly requiring owner or manager
-    /// (`can_edit`) even when the waystone is unprotected.
-    pub fn remove_waystone_by_command(
+    /// Removes a obelisk via a remote command (`/so remove`), strictly requiring owner or manager
+    /// (`can_edit`) even when the obelisk is unprotected.
+    pub fn remove_obelisk_by_command(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
-    ) -> Result<Waystone> {
-        self.remove_waystone_inner(id, actor_uuid, is_manager, false)
+    ) -> Result<Obelisk> {
+        self.remove_obelisk_inner(id, actor_uuid, is_manager, false)
     }
 
-    fn remove_waystone_inner(
+    fn remove_obelisk_inner(
         &mut self,
         id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
         allow_unprotected_non_owner: bool,
-    ) -> Result<Waystone> {
+    ) -> Result<Obelisk> {
         let current = self
             .snapshot
-            .waystones
+            .obelisks
             .get(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
         if let Some(actor) = actor_uuid {
             let allowed = if allow_unprotected_non_owner {
                 self.can_break(current, actor, is_manager)
@@ -1111,22 +1111,22 @@ impl WaystoneService {
         }
         let removed = self
             .snapshot
-            .waystones
+            .obelisks
             .remove(&id)
-            .ok_or(Error::WaystoneNotFound)?;
+            .ok_or(Error::ObeliskNotFound)?;
 
         for profile in self.snapshot.players.values_mut() {
             profile.discovered.retain(|x| x != &id);
             profile.hidden.retain(|x| x != &id);
             profile.pinned.retain(|x| x != &id);
             profile.custom_order.retain(|x| x != &id);
-            if profile.last_waystone == Some(id) {
-                profile.last_waystone = None;
+            if profile.last_obelisk == Some(id) {
+                profile.last_obelisk = None;
             }
         }
-        for plate in self.snapshot.warp_plates.values_mut() {
-            if plate.target_waystone == Some(id) {
-                plate.target_waystone = None;
+        for plate in self.snapshot.link_plates.values_mut() {
+            if plate.target_obelisk == Some(id) {
+                plate.target_obelisk = None;
             }
         }
 
@@ -1134,16 +1134,16 @@ impl WaystoneService {
         Ok(removed)
     }
 
-    /// Hides or unhides a waystone from a player's GUI list.
+    /// Hides or unhides a obelisk from a player's GUI list.
     pub fn set_hidden(
         &mut self,
         player_uuid: Uuid,
         username: &str,
-        waystone_id: Uuid,
+        obelisk_id: Uuid,
         hidden: bool,
     ) -> Result<()> {
-        if !self.snapshot.waystones.contains_key(&waystone_id) {
-            return Err(Error::WaystoneNotFound);
+        if !self.snapshot.obelisks.contains_key(&obelisk_id) {
+            return Err(Error::ObeliskNotFound);
         }
         let profile = self
             .snapshot
@@ -1152,31 +1152,31 @@ impl WaystoneService {
             .or_insert_with(|| PlayerProfile::new(player_uuid, username));
         profile.username = username.to_owned();
         if hidden {
-            if !profile.hidden.contains(&waystone_id) {
-                profile.hidden.push(waystone_id);
+            if !profile.hidden.contains(&obelisk_id) {
+                profile.hidden.push(obelisk_id);
             }
         } else {
-            profile.hidden.retain(|id| id != &waystone_id);
+            profile.hidden.retain(|id| id != &obelisk_id);
         }
         self.commit()?;
         Ok(())
     }
 
-    /// Removes a waystone from a player's discovered list (and hidden/pinned/order lists).
-    pub fn forget_waystone(&mut self, player_uuid: Uuid, waystone_id: Uuid) -> Result<bool> {
-        if !self.snapshot.waystones.contains_key(&waystone_id) {
-            return Err(Error::WaystoneNotFound);
+    /// Removes a obelisk from a player's discovered list (and hidden/pinned/order lists).
+    pub fn forget_obelisk(&mut self, player_uuid: Uuid, obelisk_id: Uuid) -> Result<bool> {
+        if !self.snapshot.obelisks.contains_key(&obelisk_id) {
+            return Err(Error::ObeliskNotFound);
         }
         let Some(profile) = self.snapshot.players.get_mut(&player_uuid) else {
             return Ok(false);
         };
         let before = profile.discovered.len();
-        profile.discovered.retain(|id| id != &waystone_id);
-        profile.hidden.retain(|id| id != &waystone_id);
-        profile.pinned.retain(|id| id != &waystone_id);
-        profile.custom_order.retain(|id| id != &waystone_id);
-        if profile.last_waystone == Some(waystone_id) {
-            profile.last_waystone = None;
+        profile.discovered.retain(|id| id != &obelisk_id);
+        profile.hidden.retain(|id| id != &obelisk_id);
+        profile.pinned.retain(|id| id != &obelisk_id);
+        profile.custom_order.retain(|id| id != &obelisk_id);
+        if profile.last_obelisk == Some(obelisk_id) {
+            profile.last_obelisk = None;
         }
         let removed = profile.discovered.len() != before;
         if removed {
@@ -1185,15 +1185,15 @@ impl WaystoneService {
         Ok(removed)
     }
 
-    /// Toggles pin status for a waystone in a player's list. Returns the new pinned state.
+    /// Toggles pin status for a obelisk in a player's list. Returns the new pinned state.
     pub fn toggle_pin(
         &mut self,
         player_uuid: Uuid,
         username: &str,
-        waystone_id: Uuid,
+        obelisk_id: Uuid,
     ) -> Result<bool> {
-        if !self.snapshot.waystones.contains_key(&waystone_id) {
-            return Err(Error::WaystoneNotFound);
+        if !self.snapshot.obelisks.contains_key(&obelisk_id) {
+            return Err(Error::ObeliskNotFound);
         }
         let profile = self
             .snapshot
@@ -1201,34 +1201,33 @@ impl WaystoneService {
             .entry(player_uuid)
             .or_insert_with(|| PlayerProfile::new(player_uuid, username));
         profile.username = username.to_owned();
-        let now_pinned = if let Some(pos) = profile.pinned.iter().position(|id| id == &waystone_id)
-        {
+        let now_pinned = if let Some(pos) = profile.pinned.iter().position(|id| id == &obelisk_id) {
             profile.pinned.remove(pos);
             false
         } else {
-            profile.pinned.push(waystone_id);
+            profile.pinned.push(obelisk_id);
             true
         };
         self.commit()?;
         Ok(now_pinned)
     }
 
-    /// Moves a waystone within a player's personal sort order.
-    pub fn reorder_waystone(
+    /// Moves a obelisk within a player's personal sort order.
+    pub fn reorder_obelisk(
         &mut self,
         player_uuid: Uuid,
         username: &str,
         is_manager: bool,
-        waystone_id: Uuid,
+        obelisk_id: Uuid,
         action: ReorderAction,
     ) -> Result<()> {
         let visible_ids: Vec<Uuid> = self
-            .visible_waystones_for(player_uuid, username, is_manager, None, true)
+            .visible_obelisks_for(player_uuid, username, is_manager, None, true)
             .into_iter()
             .map(|w| w.id)
             .collect();
-        if !visible_ids.contains(&waystone_id) {
-            return Err(Error::WaystoneNotFound);
+        if !visible_ids.contains(&obelisk_id) {
+            return Err(Error::ObeliskNotFound);
         }
 
         let profile = self
@@ -1240,7 +1239,7 @@ impl WaystoneService {
 
         // Seed custom_order from the currently displayed order so Up/Down feel immediate and intuitive.
         let mut order: Vec<Uuid> = visible_ids;
-        if let Some(idx) = order.iter().position(|id| id == &waystone_id) {
+        if let Some(idx) = order.iter().position(|id| id == &obelisk_id) {
             match action {
                 ReorderAction::Up if idx > 0 => order.swap(idx, idx - 1),
                 ReorderAction::Down if idx + 1 < order.len() => order.swap(idx, idx + 1),
@@ -1256,81 +1255,81 @@ impl WaystoneService {
         Ok(())
     }
 
-    /// Places a step-on Warp Plate at `pos`.
+    /// Places a step-on Link Plate at `pos`.
     #[allow(clippy::too_many_arguments)]
-    pub fn place_warp_plate(
+    pub fn place_link_plate(
         &mut self,
         pos: DimensionPos,
-        variant: WarpPlateVariant,
+        variant: LinkPlateVariant,
         owner_uuid: Option<Uuid>,
         owner_name: String,
         name: Option<String>,
         is_manager: bool,
         bypass_limit: bool,
         now_epoch: i64,
-    ) -> Result<WarpPlate> {
-        if self.waystone_at(&pos.coord).is_some() || self.warp_plate_at(&pos.coord).is_some() {
+    ) -> Result<LinkPlate> {
+        if self.obelisk_at(&pos.coord).is_some() || self.link_plate_at(&pos.coord).is_some() {
             return Err(Error::PlacementDenied(
                 "another obelisk or link plate already occupies this block".to_owned(),
             ));
         }
         if !is_manager
             && !bypass_limit
-            && self.config.limits.max_warp_plates_per_player > 0
+            && self.config.limits.max_link_plates_per_player > 0
             && let Some(owner) = owner_uuid
         {
             let owned = self
                 .snapshot
-                .warp_plates
+                .link_plates
                 .values()
                 .filter(|p| p.owner_uuid == Some(owner))
                 .count();
-            if owned >= self.config.limits.max_warp_plates_per_player {
+            if owned >= self.config.limits.max_link_plates_per_player {
                 return Err(Error::PlacementDenied(format!(
                     "you have reached your link plate limit ({owned}/{})",
-                    self.config.limits.max_warp_plates_per_player
+                    self.config.limits.max_link_plates_per_player
                 )));
             }
         }
         let clean_name = match name {
             Some(raw) if !raw.trim().is_empty() => sanitize_name(&raw)?,
-            _ => format!("Link Plate #{}", self.snapshot.warp_plates.len() + 1),
+            _ => format!("Link Plate #{}", self.snapshot.link_plates.len() + 1),
         };
         let id = Uuid::new_v4();
-        let plate = WarpPlate {
+        let plate = LinkPlate {
             id,
             name: clean_name,
             variant,
             pos,
             owner_uuid,
             owner_name,
-            target_waystone: None,
+            target_obelisk: None,
             protected: self.config.general.default_protected,
             show_hologram: true,
             nameplate_entity_uuid: None,
             created_at: now_epoch,
         };
-        self.snapshot.warp_plates.insert(id, plate.clone());
+        self.snapshot.link_plates.insert(id, plate.clone());
         self.commit()?;
         Ok(plate)
     }
 
-    /// Links a Warp Plate to a destination Waystone.
-    pub fn link_warp_plate(
+    /// Links a Link Plate to a destination Obelisk.
+    pub fn link_link_plate(
         &mut self,
         plate_id: Uuid,
-        target_waystone: Uuid,
+        target_obelisk: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
-    ) -> Result<WarpPlate> {
-        if !self.snapshot.waystones.contains_key(&target_waystone) {
-            return Err(Error::WaystoneNotFound);
+    ) -> Result<LinkPlate> {
+        if !self.snapshot.obelisks.contains_key(&target_obelisk) {
+            return Err(Error::ObeliskNotFound);
         }
         let plate = self
             .snapshot
-            .warp_plates
+            .link_plates
             .get_mut(&plate_id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         if let Some(actor) = actor_uuid
             && !is_manager
             && plate.owner_uuid != Some(actor)
@@ -1339,24 +1338,24 @@ impl WaystoneService {
                 "only the link plate owner or a manager can link it".to_owned(),
             ));
         }
-        plate.target_waystone = Some(target_waystone);
+        plate.target_obelisk = Some(target_obelisk);
         let updated = plate.clone();
         self.commit()?;
         Ok(updated)
     }
 
-    /// Removes a Warp Plate.
-    pub fn remove_warp_plate(
+    /// Removes a Link Plate.
+    pub fn remove_link_plate(
         &mut self,
         plate_id: Uuid,
         actor_uuid: Option<Uuid>,
         is_manager: bool,
-    ) -> Result<WarpPlate> {
+    ) -> Result<LinkPlate> {
         let plate = self
             .snapshot
-            .warp_plates
+            .link_plates
             .get(&plate_id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         if let Some(actor) = actor_uuid
             && plate.protected
             && !is_manager
@@ -1369,26 +1368,26 @@ impl WaystoneService {
         }
         let removed = self
             .snapshot
-            .warp_plates
+            .link_plates
             .remove(&plate_id)
-            .ok_or(Error::WarpPlateNotFound)?;
+            .ok_or(Error::LinkPlateNotFound)?;
         self.commit()?;
         Ok(removed)
     }
 
     /// Returns whether `coord` is protected against explosions.
     ///
-    /// For Warp Plates, the supporting block directly underneath (`coord.above()` is a protected
+    /// For Link Plates, the supporting block directly underneath (`coord.above()` is a protected
     /// plate) is also protected so explosions cannot pop the pressure plate off the ground.
     #[must_use]
     pub fn is_explosion_protected(&self, coord: &BlockCoord) -> bool {
-        if let Some(ws) = self.waystone_at(coord) {
+        if let Some(ws) = self.obelisk_at(coord) {
             return ws.protected;
         }
-        if let Some(plate) = self.warp_plate_at(coord) {
+        if let Some(plate) = self.link_plate_at(coord) {
             return plate.protected;
         }
-        if let Some(plate) = self.warp_plate_at(&coord.above()) {
+        if let Some(plate) = self.link_plate_at(&coord.above()) {
             return plate.protected;
         }
         false
@@ -1403,7 +1402,7 @@ impl WaystoneService {
         for _ in 0..10_000 {
             self.snapshot.next_auto_index = self.snapshot.next_auto_index.saturating_add(1);
             let candidate = format!("{prefix} #{}", self.snapshot.next_auto_index);
-            if self.waystone_by_name(&candidate).is_none() {
+            if self.obelisk_by_name(&candidate).is_none() {
                 return candidate;
             }
         }
@@ -1421,17 +1420,17 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn test_service(config: Config) -> (tempfile::TempDir, WaystoneService) {
+    fn test_service(config: Config) -> (tempfile::TempDir, ObeliskService) {
         let dir = tempdir().expect("tempdir");
-        let path = dir.path().join("waystones.json");
-        let svc = WaystoneService::load(path, config).expect("load service");
+        let path = dir.path().join("obelisks.json");
+        let svc = ObeliskService::load(path, config).expect("load service");
         (dir, svc)
     }
 
     fn place_req(name: Option<&str>, x: i32, owner: Uuid, owner_name: &str) -> PlaceCheck {
         PlaceCheck {
             name: name.map(ToOwned::to_owned),
-            variant: WaystoneVariant::StoneBrick,
+            variant: ObeliskVariant::StoneBrick,
             pos: DimensionPos::new("minecraft:overworld", x, 64, 0, 0.0),
             icon_item: Some("minecraft:emerald_block".to_owned()),
             owner_uuid: Some(owner),
@@ -1452,33 +1451,33 @@ mod tests {
 
         let alice = Uuid::new_v4();
         let ws1 = svc
-            .place_waystone(place_req(Some("Spawn"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("Spawn"), 0, alice, "Alice"))
             .expect("first placement succeeds");
         assert_eq!(ws1.name, "Spawn");
         assert_eq!(ws1.icon_item, "minecraft:emerald_block");
 
         // Too close (< 32 blocks)
         let err = svc
-            .place_waystone(place_req(Some("TooClose"), 10, alice, "Alice"))
+            .place_obelisk(place_req(Some("TooClose"), 10, alice, "Alice"))
             .expect_err("min distance blocks placement");
         assert!(err.to_string().contains("too close"));
 
         // Second valid placement
-        svc.place_waystone(place_req(Some("Farm"), 100, alice, "Alice"))
+        svc.place_obelisk(place_req(Some("Farm"), 100, alice, "Alice"))
             .expect("second placement succeeds");
 
         // Third exceeds per-player cap
         let err = svc
-            .place_waystone(place_req(Some("Mine"), 200, alice, "Alice"))
+            .place_obelisk(place_req(Some("Mine"), 200, alice, "Alice"))
             .expect_err("limit exceeded");
         assert!(err.to_string().contains("limit"));
 
         // Blacklisted dimension denied for normal player, allowed for manager
         let mut end_req = place_req(Some("EndHub"), 0, alice, "Alice");
         end_req.pos = DimensionPos::new("minecraft:the_end", 0, 64, 0, 0.0);
-        assert!(svc.place_waystone(end_req.clone()).is_err());
+        assert!(svc.place_obelisk(end_req.clone()).is_err());
         end_req.is_manager = true;
-        svc.place_waystone(end_req)
+        svc.place_obelisk(end_req)
             .expect("manager bypasses blacklist & limit");
     }
 
@@ -1490,7 +1489,7 @@ mod tests {
         let carol = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("Citadel"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("Citadel"), 0, alice, "Alice"))
             .expect("place");
 
         // Default is Discoverable: owner sees it, Bob does not until discovery
@@ -1512,7 +1511,7 @@ mod tests {
         assert!(!svc.can_see(&ws, bob, "Bob", false));
         svc.share_add(ws.id, Some(alice), false, "bob")
             .expect("share add");
-        let ws = svc.get_waystone(ws.id).expect("exists").clone();
+        let ws = svc.get_obelisk(ws.id).expect("exists").clone();
         assert!(svc.can_see(&ws, bob, "Bob", false));
         assert!(!svc.can_see(&ws, carol, "Carol", false));
 
@@ -1522,12 +1521,12 @@ mod tests {
             .expect("set public");
         assert!(svc.can_see(&ws, carol, "Carol", false));
 
-        // Non-owner cannot edit or remove protected waystone
+        // Non-owner cannot edit or remove protected obelisk
         assert!(
-            svc.rename_waystone(ws.id, Some(bob), false, "Stolen")
+            svc.rename_obelisk(ws.id, Some(bob), false, "Stolen")
                 .is_err()
         );
-        assert!(svc.remove_waystone(ws.id, Some(bob), false).is_err());
+        assert!(svc.remove_obelisk(ws.id, Some(bob), false).is_err());
         assert!(svc.is_explosion_protected(&ws.pos.coord));
         assert!(svc.is_explosion_protected(&ws.pos.coord.above()));
     }
@@ -1538,7 +1537,7 @@ mod tests {
         let alice = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("Outpost"), 2_500, alice, "Alice"))
+            .place_obelisk(place_req(Some("Outpost"), 2_500, alice, "Alice"))
             .expect("place");
 
         let base_req = || TravelRequest {
@@ -1563,10 +1562,12 @@ mod tests {
         low_xp.player_xp_levels = 1;
         assert!(svc.evaluate_travel(&low_xp).is_err());
 
-        // Scroll waives XP cost
+        // Activator waives XP cost
         low_xp.bypass.item_waives_xp = true;
         assert_eq!(
-            svc.evaluate_travel(&low_xp).expect("scroll free").xp_levels,
+            svc.evaluate_travel(&low_xp)
+                .expect("activator free")
+                .xp_levels,
             0
         );
 
@@ -1595,43 +1596,43 @@ mod tests {
         let mut too_soon = base_req();
         too_soon.now_epoch = 2_002;
         assert!(svc.evaluate_travel(&too_soon).is_err());
-        assert_eq!(svc.warp_stone_remaining_cooldown(alice, 2_010), 50);
+        assert_eq!(svc.lodestar_remaining_cooldown(alice, 2_010), 50);
     }
 
     #[test]
-    fn sorting_pinning_hiding_reordering_warp_plates_and_atomic_reload() {
+    fn sorting_pinning_hiding_reordering_link_plates_and_atomic_reload() {
         let dir = tempdir().expect("tempdir");
-        let path = dir.path().join("waystones.json");
+        let path = dir.path().join("obelisks.json");
         let alice = Uuid::new_v4();
 
         {
-            let mut svc = WaystoneService::load(path.clone(), Config::default()).expect("load");
+            let mut svc = ObeliskService::load(path.clone(), Config::default()).expect("load");
             let a = svc
-                .place_waystone(place_req(Some("Alpha"), 0, alice, "Alice"))
+                .place_obelisk(place_req(Some("Alpha"), 0, alice, "Alice"))
                 .expect("a");
             let b = svc
-                .place_waystone(place_req(Some("Beta"), 100, alice, "Alice"))
+                .place_obelisk(place_req(Some("Beta"), 100, alice, "Alice"))
                 .expect("b");
             let c = svc
-                .place_waystone(place_req(Some("Gamma"), 200, alice, "Alice"))
+                .place_obelisk(place_req(Some("Gamma"), 200, alice, "Alice"))
                 .expect("c");
 
             // Pin Gamma -> appears first
             assert!(svc.toggle_pin(alice, "Alice", c.id).expect("pin"));
-            let list = svc.visible_waystones_for(alice, "Alice", false, None, false);
+            let list = svc.visible_obelisks_for(alice, "Alice", false, None, false);
             assert_eq!(list[0].id, c.id);
 
             // Hide Beta -> omitted unless include_hidden=true
             svc.set_hidden(alice, "Alice", b.id, true).expect("hide");
-            let list = svc.visible_waystones_for(alice, "Alice", false, None, false);
+            let list = svc.visible_obelisks_for(alice, "Alice", false, None, false);
             assert_eq!(list.len(), 2);
             assert!(list.iter().all(|w| w.id != b.id));
 
             // Warp plate linked to Alpha
             let plate = svc
-                .place_warp_plate(
+                .place_link_plate(
                     DimensionPos::new("minecraft:overworld", 50, 64, 50, 90.0),
-                    WarpPlateVariant::Gold,
+                    LinkPlateVariant::Gold,
                     Some(alice),
                     "Alice".to_owned(),
                     Some("Hub Pad".to_owned()),
@@ -1640,18 +1641,18 @@ mod tests {
                     1_000,
                 )
                 .expect("plate");
-            assert_eq!(plate.variant, WarpPlateVariant::Gold);
+            assert_eq!(plate.variant, LinkPlateVariant::Gold);
             assert!(plate.show_hologram);
-            svc.link_warp_plate(plate.id, a.id, Some(alice), false)
+            svc.link_link_plate(plate.id, a.id, Some(alice), false)
                 .expect("link");
             assert!(svc.is_explosion_protected(&plate.pos.coord));
             assert!(svc.is_explosion_protected(&plate.pos.coord.below()));
         }
 
         // Reload from disk and verify full fidelity
-        let reloaded = WaystoneService::load(path, Config::default()).expect("reload");
-        assert_eq!(reloaded.waystone_count(), 3);
-        assert_eq!(reloaded.warp_plate_count(), 1);
+        let reloaded = ObeliskService::load(path, Config::default()).expect("reload");
+        assert_eq!(reloaded.obelisk_count(), 3);
+        assert_eq!(reloaded.link_plate_count(), 1);
         assert!(reloaded.revision() >= 6);
     }
 
@@ -1678,24 +1679,24 @@ mod tests {
         assert!(parsed.policy.allow_edit_visibility);
         assert!(parsed.policy.allow_edit_protection);
         assert!(parsed.policy.allow_edit_share);
-        assert_eq!(parsed.limits.max_warp_plates_per_player, 10);
-        assert_eq!(parsed.limits.max_shared_per_waystone, 25);
-        assert!(parsed.travel.scrolls_waive_xp);
-        assert!(!parsed.travel.warp_plates_cost_xp);
+        assert_eq!(parsed.limits.max_link_plates_per_player, 10);
+        assert_eq!(parsed.limits.max_shared_per_obelisk, 25);
+        assert!(parsed.travel.activators_waive_xp);
+        assert!(!parsed.travel.link_plates_cost_xp);
         assert!(parsed.travel.enable_particles);
         assert!(parsed.travel.enable_sounds);
     }
 
     #[test]
-    fn enforces_warp_plate_and_shared_player_limits() {
+    fn enforces_link_plate_and_shared_player_limits() {
         let mut cfg = Config::default();
-        cfg.limits.max_warp_plates_per_player = 1;
-        cfg.limits.max_shared_per_waystone = 1;
+        cfg.limits.max_link_plates_per_player = 1;
+        cfg.limits.max_shared_per_obelisk = 1;
         let (_dir, mut svc) = test_service(cfg);
         let alice = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("Citadel"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("Citadel"), 0, alice, "Alice"))
             .expect("place");
         assert!(
             svc.share_add(ws.id, Some(alice), false, "Bob")
@@ -1716,9 +1717,9 @@ mod tests {
         );
 
         let _p1 = svc
-            .place_warp_plate(
+            .place_link_plate(
                 DimensionPos::new("minecraft:overworld", 10, 64, 10, 0.0),
-                WarpPlateVariant::Blackstone,
+                LinkPlateVariant::Blackstone,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1728,9 +1729,9 @@ mod tests {
             )
             .expect("plate 1");
         let err = svc
-            .place_warp_plate(
+            .place_link_plate(
                 DimensionPos::new("minecraft:overworld", 12, 64, 10, 0.0),
-                WarpPlateVariant::Oak,
+                LinkPlateVariant::Oak,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1742,9 +1743,9 @@ mod tests {
         assert!(err.to_string().contains("link plate limit (1/1)"));
         // Manager / bypass_limit overrides cap
         assert!(
-            svc.place_warp_plate(
+            svc.place_link_plate(
                 DimensionPos::new("minecraft:overworld", 14, 64, 10, 0.0),
-                WarpPlateVariant::Stone,
+                LinkPlateVariant::Stone,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1755,9 +1756,9 @@ mod tests {
             .is_ok()
         );
         assert!(
-            svc.place_warp_plate(
+            svc.place_link_plate(
                 DimensionPos::new("minecraft:overworld", 16, 64, 10, 0.0),
-                WarpPlateVariant::Warped,
+                LinkPlateVariant::Warped,
                 Some(alice),
                 "Alice".to_owned(),
                 None,
@@ -1776,7 +1777,7 @@ mod tests {
         let bob = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("Beacon Hub"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("Beacon Hub"), 0, alice, "Alice"))
             .expect("place");
 
         let updated = svc
@@ -1801,27 +1802,27 @@ mod tests {
     }
 
     #[test]
-    fn auto_generated_names_never_collide_with_recently_broken_waystone() {
+    fn auto_generated_names_never_collide_with_recently_broken_obelisk() {
         let (_dir, mut svc) = test_service(Config::default());
         let alice = Uuid::new_v4();
 
         let ws1 = svc
-            .place_waystone(place_req(None, 0, alice, "Alice"))
+            .place_obelisk(place_req(None, 0, alice, "Alice"))
             .expect("first auto-named");
         assert_eq!(ws1.name, "Alice #1");
 
-        svc.remove_waystone(ws1.id, Some(alice), false)
+        svc.remove_obelisk(ws1.id, Some(alice), false)
             .expect("remove ws1");
 
         // Next unnamed placement advances to #2 instead of colliding with dropped "Alice #1"
         let ws2 = svc
-            .place_waystone(place_req(None, 0, alice, "Alice"))
+            .place_obelisk(place_req(None, 0, alice, "Alice"))
             .expect("second auto-named");
         assert_eq!(ws2.name, "Alice #2");
 
         // Re-placing the dropped "Alice #1" succeeds without duplicate-name collision
         let ws1_replaced = svc
-            .place_waystone(place_req(Some("Alice #1"), 100, alice, "Alice"))
+            .place_obelisk(place_req(Some("Alice #1"), 100, alice, "Alice"))
             .expect("re-place dropped Alice #1");
         assert_eq!(ws1_replaced.name, "Alice #1");
     }
@@ -1834,7 +1835,7 @@ mod tests {
         let mod_user = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("OpenCamp"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("OpenCamp"), 0, alice, "Alice"))
             .expect("place");
         let ws = svc
             .set_protected(ws.id, Some(alice), false, false)
@@ -1845,13 +1846,13 @@ mod tests {
 
         // Remote command removal MUST deny non-owner even when unprotected.
         let err = svc
-            .remove_waystone_by_command(ws.id, Some(bob), false)
+            .remove_obelisk_by_command(ws.id, Some(bob), false)
             .expect_err("non-owner remote remove denied");
         assert!(err.to_string().contains("owner or a manager"));
 
         // Non-owner cannot probe Private names via rename duplicate check.
         let secret = svc
-            .place_waystone(place_req(Some("SecretVault"), 100, alice, "Alice"))
+            .place_obelisk(place_req(Some("SecretVault"), 100, alice, "Alice"))
             .expect("place secret");
         let secret = svc
             .set_visibility(secret.id, Some(alice), false, Visibility::Private)
@@ -1859,7 +1860,7 @@ mod tests {
         assert!(!svc.can_see(&secret, bob, "Bob", false));
         assert!(svc.can_see(&secret, mod_user, "Mod", true));
         let rename_err = svc
-            .rename_waystone(ws.id, Some(bob), false, "SecretVault")
+            .rename_obelisk(ws.id, Some(bob), false, "SecretVault")
             .expect_err("non-owner rename denied before duplicate check");
         assert!(
             rename_err.to_string().contains("owner or a manager"),
@@ -1882,27 +1883,27 @@ mod tests {
                 .expect("manager share")
         );
 
-        // Physical break of unprotected waystone IS allowed for non-owner.
+        // Physical break of unprotected obelisk IS allowed for non-owner.
         let broken = svc
-            .remove_waystone(ws.id, Some(bob), false)
+            .remove_obelisk(ws.id, Some(bob), false)
             .expect("physical break allowed when unprotected");
         assert_eq!(broken.name, "OpenCamp");
 
-        // Manager can remotely remove another player's protected waystone.
+        // Manager can remotely remove another player's protected obelisk.
         let removed = svc
-            .remove_waystone_by_command(secret.id, Some(mod_user), true)
+            .remove_obelisk_by_command(secret.id, Some(mod_user), true)
             .expect("manager remote remove allowed");
         assert_eq!(removed.name, "SecretVault");
     }
 
     #[test]
-    fn hologram_toggles_and_legacy_warp_plate_deserialization() {
+    fn hologram_toggles_and_legacy_link_plate_deserialization() {
         let (_dir, mut svc) = test_service(Config::default());
         let alice = Uuid::new_v4();
         let bob = Uuid::new_v4();
 
         let ws = svc
-            .place_waystone(place_req(Some("HoloGate"), 0, alice, "Alice"))
+            .place_obelisk(place_req(Some("HoloGate"), 0, alice, "Alice"))
             .expect("ws");
         assert!(ws.show_hologram);
         assert!(
@@ -1919,9 +1920,9 @@ mod tests {
         assert!(ws.show_hologram);
 
         let plate = svc
-            .place_warp_plate(
+            .place_link_plate(
                 DimensionPos::new("minecraft:overworld", 10, 64, 10, 0.0),
-                WarpPlateVariant::Crimson,
+                LinkPlateVariant::Crimson,
                 Some(alice),
                 "Alice".to_owned(),
                 Some("Crimson Pad".to_owned()),
@@ -1932,30 +1933,30 @@ mod tests {
             .expect("plate");
         assert!(plate.show_hologram);
         assert!(
-            svc.set_warp_plate_show_hologram(plate.id, Some(bob), false, false)
+            svc.set_link_plate_show_hologram(plate.id, Some(bob), false, false)
                 .is_err()
         );
         let plate = svc
-            .set_warp_plate_show_hologram(plate.id, Some(alice), false, false)
+            .set_link_plate_show_hologram(plate.id, Some(alice), false, false)
             .expect("hide plate holo");
         assert!(!plate.show_hologram);
-        svc.link_warp_plate(plate.id, ws.id, Some(alice), false)
+        svc.link_link_plate(plate.id, ws.id, Some(alice), false)
             .expect("link");
-        assert_eq!(svc.warp_plates_targeting(ws.id).len(), 1);
+        assert_eq!(svc.link_plates_targeting(ws.id).len(), 1);
 
-        // Legacy WarpPlate JSON lacking variant / show_hologram / nameplate_entity_uuid deserializes cleanly.
+        // Legacy LinkPlate JSON lacking variant / show_hologram / nameplate_entity_uuid deserializes cleanly.
         let legacy_json = r#"{
             "id": "00000000-0000-0000-0000-000000000001",
             "name": "Old Pad",
             "pos": { "coord": { "world": "minecraft:overworld", "x": 1, "y": 64, "z": 1 }, "yaw": 0.0 },
             "owner_uuid": null,
             "owner_name": "console",
-            "target_waystone": null,
+            "target_obelisk": null,
             "protected": true,
             "created_at": 100
         }"#;
-        let legacy: WarpPlate = serde_json::from_str(legacy_json).expect("legacy parse");
-        assert_eq!(legacy.variant, WarpPlateVariant::Blackstone);
+        let legacy: LinkPlate = serde_json::from_str(legacy_json).expect("legacy parse");
+        assert_eq!(legacy.variant, LinkPlateVariant::Blackstone);
         assert!(legacy.show_hologram);
         assert_eq!(legacy.nameplate_entity_uuid, None);
     }

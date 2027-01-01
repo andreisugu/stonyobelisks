@@ -1,4 +1,4 @@
-//! Physical 2-block Waystone monuments, Warp Plates, TextDisplay nameplates, safe landing, and FX.
+//! Physical 2-block Obelisk monuments, Link Plates, TextDisplay nameplates, safe landing, and FX.
 
 use pumpkin_plugin_api::common::{BlockPos, Position};
 use pumpkin_plugin_api::host::sounds::{Sound, SoundCategory};
@@ -9,7 +9,7 @@ use pumpkin_plugin_api::world::{BlockFlags, World};
 use pumpkin_plugin_api::{
     BillboardMode, EntityDisplayExt, EntityType, Server, TextAlignment, TextComponent,
 };
-use stonywaystones_core::{BlockCoord, Visibility, WarpPlate, Waystone};
+use stonyobelisks_core::{BlockCoord, LinkPlate, Obelisk, Visibility};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -89,8 +89,8 @@ pub fn detect_pedestal_icon(world: &World, base: &BlockCoord) -> Option<String> 
     })
 }
 
-/// Builds (or repairs) both blocks of a 2-block-tall Waystone monument in `world`.
-pub async fn build_monument_blocks(world: &World, ws: &Waystone) {
+/// Builds (or repairs) both blocks of a 2-block-tall Obelisk monument in `world`.
+pub async fn build_monument_blocks(world: &World, ws: &Obelisk) {
     let base_pos = to_block_pos(&ws.pos.coord);
     let top_pos = to_block_pos(&ws.pos.coord.above());
     let _ = world
@@ -101,8 +101,8 @@ pub async fn build_monument_blocks(world: &World, ws: &Waystone) {
         .await;
 }
 
-/// Clears both blocks of a Waystone monument cleanly without vanilla double-drops.
-pub async fn clear_monument_blocks(world: &World, ws: &Waystone) {
+/// Clears both blocks of an Obelisk monument cleanly without vanilla double-drops.
+pub async fn clear_monument_blocks(world: &World, ws: &Obelisk) {
     let flags = notify_all() | BlockFlags::SKIP_DROPS;
     let top_pos = to_block_pos(&ws.pos.coord.above());
     let base_pos = to_block_pos(&ws.pos.coord);
@@ -114,8 +114,8 @@ pub async fn clear_monument_blocks(world: &World, ws: &Waystone) {
         .await;
 }
 
-/// Places (or repairs) a Warp Plate block matching its variant in `world`.
-pub async fn build_warp_plate_block(world: &World, plate: &WarpPlate) {
+/// Places (or repairs) a Link Plate block matching its variant in `world`.
+pub async fn build_link_plate_block(world: &World, plate: &LinkPlate) {
     let _ = world
         .set_block_by_name(
             to_block_pos(&plate.pos.coord),
@@ -125,8 +125,8 @@ pub async fn build_warp_plate_block(world: &World, plate: &WarpPlate) {
         .await;
 }
 
-/// Clears a Warp Plate block cleanly.
-pub async fn clear_warp_plate_block(world: &World, plate: &WarpPlate) {
+/// Clears a Link Plate block cleanly.
+pub async fn clear_link_plate_block(world: &World, plate: &LinkPlate) {
     let flags = notify_all() | BlockFlags::SKIP_DROPS;
     let _ = world
         .set_block_by_name(
@@ -137,9 +137,9 @@ pub async fn clear_warp_plate_block(world: &World, plate: &WarpPlate) {
         .await;
 }
 
-/// Renders the floating nameplate `TextComponent` for a Warp Plate.
+/// Renders the floating nameplate `TextComponent` for a Link Plate.
 #[must_use]
-pub fn warp_plate_nameplate_text(plate: &WarpPlate, target_name: Option<&str>) -> TextComponent {
+pub fn link_plate_nameplate_text(plate: &LinkPlate, target_name: Option<&str>) -> TextComponent {
     let subtitle = match target_name {
         Some(target) => format!("&b→ &f{target}"),
         None => "&7Unlinked".to_owned(),
@@ -148,7 +148,7 @@ pub fn warp_plate_nameplate_text(plate: &WarpPlate, target_name: Option<&str>) -
 }
 
 /// Removes any existing floating nameplate entity associated with `plate`.
-pub fn remove_warp_plate_nameplate(world: &World, plate: &WarpPlate) {
+pub fn remove_link_plate_nameplate(world: &World, plate: &LinkPlate) {
     let cx = f64::from(plate.pos.coord.x) + 0.5;
     let cy = f64::from(plate.pos.coord.y) + 1.15;
     let cz = f64::from(plate.pos.coord.z) + 0.5;
@@ -165,13 +165,13 @@ pub fn remove_warp_plate_nameplate(world: &World, plate: &WarpPlate) {
 }
 
 /// Spawns or refreshes a floating `TextDisplay` nameplate above `plate` when enabled.
-pub async fn sync_warp_plate_nameplate(
+pub async fn sync_link_plate_nameplate(
     world: &World,
-    plate: &WarpPlate,
+    plate: &LinkPlate,
     target_name: Option<&str>,
     enabled: bool,
 ) -> Option<Uuid> {
-    remove_warp_plate_nameplate(world, plate);
+    remove_link_plate_nameplate(world, plate);
     if !enabled {
         return None;
     }
@@ -182,7 +182,7 @@ pub async fn sync_warp_plate_nameplate(
     );
     let entity = world.spawn_entity(EntityType::TextDisplay, pos).await;
     if let Some(text_display) = entity.as_text_display() {
-        text_display.set_text(warp_plate_nameplate_text(plate, target_name));
+        text_display.set_text(link_plate_nameplate_text(plate, target_name));
         text_display.set_shadow(true);
         text_display.set_see_through(false);
         text_display.set_alignment(TextAlignment::Center);
@@ -193,14 +193,14 @@ pub async fn sync_warp_plate_nameplate(
         base_display.set_view_range(0.5);
         base_display.set_brightness((15 << 4) | (15 << 20));
     } else {
-        warn!(warp_plate = %plate.name, "spawned TextDisplay did not cast to TextDisplayEntity");
+        warn!(link_plate = %plate.name, "spawned TextDisplay did not cast to TextDisplayEntity");
     }
     Some(from_wit_uuid(entity.get_uuid()))
 }
 
-/// Renders the floating nameplate `TextComponent` for a Waystone.
+/// Renders the floating nameplate `TextComponent` for an Obelisk.
 #[must_use]
-pub fn nameplate_text(ws: &Waystone) -> TextComponent {
+pub fn nameplate_text(ws: &Obelisk) -> TextComponent {
     let vis = match ws.visibility {
         Visibility::Public => "&aPublic",
         Visibility::Discoverable => "&bDiscoverable",
@@ -215,7 +215,7 @@ pub fn nameplate_text(ws: &Waystone) -> TextComponent {
 }
 
 /// Removes any existing floating nameplate entity associated with `ws` (by recorded UUID or proximity).
-pub fn remove_nameplate(world: &World, ws: &Waystone) {
+pub fn remove_nameplate(world: &World, ws: &Obelisk) {
     let cx = f64::from(ws.pos.coord.x) + 0.5;
     let cy = f64::from(ws.pos.coord.y) + 2.30;
     let cz = f64::from(ws.pos.coord.z) + 0.5;
@@ -232,7 +232,7 @@ pub fn remove_nameplate(world: &World, ws: &Waystone) {
 }
 
 /// Spawns or refreshes a floating `TextDisplay` nameplate above `ws` when enabled in config.
-pub async fn sync_nameplate(world: &World, ws: &Waystone, enabled: bool) -> Option<Uuid> {
+pub async fn sync_nameplate(world: &World, ws: &Obelisk, enabled: bool) -> Option<Uuid> {
     remove_nameplate(world, ws);
     if !enabled {
         return None;
@@ -256,14 +256,14 @@ pub async fn sync_nameplate(world: &World, ws: &Waystone, enabled: bool) -> Opti
         // Fullbright packed light `(block << 4) | (sky << 20)` so nameplates stay crisp in The Nether and caves.
         base_display.set_brightness((15 << 4) | (15 << 20));
     } else {
-        warn!(waystone = %ws.name, "spawned TextDisplay did not cast to TextDisplayEntity");
+        warn!(obelisk = %ws.name, "spawned TextDisplay did not cast to TextDisplayEntity");
     }
     Some(from_wit_uuid(entity.get_uuid()))
 }
 
 /// Ensures the destination chunk and all adjacent neighbor chunks needed by
 /// `safe_landing_position` are loaded from disk before inspecting block states.
-pub async fn ensure_landing_chunks_loaded(world: &World, ws: &Waystone) {
+pub async fn ensure_landing_chunks_loaded(world: &World, ws: &Obelisk) {
     let base = &ws.pos.coord;
     let mut chunks: Vec<(i32, i32)> = Vec::with_capacity(4);
     for dx in -1..=1 {
@@ -282,15 +282,15 @@ pub async fn ensure_landing_chunks_loaded(world: &World, ws: &Waystone) {
     }
 }
 
-/// Finds a safe standing landing position adjacent to (or directly atop) a destination Waystone.
+/// Finds a safe standing landing position adjacent to (or directly atop) a destination Obelisk.
 ///
 /// The preferred side is the one the placer stood on: opposite their look direction recorded in
 /// `ws.pos.yaw`, so looking north lands on the south side and looking south lands on the north
 /// side. Adjacent offsets fan out from there when the preferred spot is blocked.
 #[must_use]
-pub fn safe_landing_position(world: &World, ws: &Waystone) -> Position {
+pub fn safe_landing_position(world: &World, ws: &Obelisk) -> Position {
     let base = &ws.pos.coord;
-    let offsets = stonywaystones_core::landing_offsets_for_yaw(ws.pos.yaw);
+    let offsets = stonyobelisks_core::landing_offsets_for_yaw(ws.pos.yaw);
     for (dx, dz) in offsets {
         let feet = BlockPos {
             x: base.x + dx,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate pixel-perfect Minecraft Crafting Table recipe graphics & animated GIFs
-for StonyWaystones using real 3D isometric Minecraft block & plate renders from
+for StonyObelisks using real 3D isometric Minecraft block & plate renders from
 vanilla 26.4.1 textures.
 """
 
@@ -27,7 +27,7 @@ def find_tex_root() -> Path:
 
 
 TEX_ROOT = find_tex_root()
-OUT_DIR = Path("/home/restlessstone/Projects/stonywaystones/docs/storefront/recipes")
+OUT_DIR = Path(__file__).resolve().parent.parent / "docs/storefront/recipes"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 SLOT_INNER = 64
@@ -399,7 +399,7 @@ for name, idx_label, base_tex, out_tex, base_label in OBELISKS:
     )
     ws_frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=255))
 
-ws_gif = OUT_DIR / "waystones-variants.gif"
+ws_gif = OUT_DIR / "obelisks-variants.gif"
 ws_frames[0].save(ws_gif, save_all=True, append_images=ws_frames[1:], duration=1200, loop=0, optimize=True)
 print("Generated", ws_gif)
 
@@ -443,7 +443,7 @@ for name, idx_label, plate_tex in PLATES:
     )
     wp_frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=255))
 
-wp_gif = OUT_DIR / "warp-plates-variants.gif"
+wp_gif = OUT_DIR / "link-plates-variants.gif"
 wp_frames[0].save(wp_gif, save_all=True, append_images=wp_frames[1:], duration=1200, loop=0, optimize=True)
 print("Generated", wp_gif)
 
@@ -469,7 +469,7 @@ cards = [
     render_recipe_card(
         title="Gilded Eye",
         subtitle="Shaped  •  Single-Use (0 XP)",
-        badge_text="Scrolls",
+        badge_text="Activators",
         grid=[
             [LAPIS, GOLD_INGOT, LAPIS],
             [GOLD_INGOT, ENDER_EYE, GOLD_INGOT],
@@ -482,7 +482,7 @@ cards = [
     render_recipe_card(
         title="Recall Shard (x2)",
         subtitle="Shaped  •  Single-Use (0 XP)",
-        badge_text="Scrolls",
+        badge_text="Activators",
         grid=[
             [None, AMETHYST, None],
             [AMETHYST, ENDER_PEARL, AMETHYST],
@@ -495,7 +495,7 @@ cards = [
     render_recipe_card(
         title="Bound Pearl (x2)",
         subtitle="Shaped  •  Single-Use (0 XP)",
-        badge_text="Scrolls",
+        badge_text="Activators",
         grid=[
             [None, COPPER_INGOT, None],
             [COPPER_INGOT, ENDER_PEARL, COPPER_INGOT],
@@ -514,6 +514,6 @@ for card, pos in zip(
     [(pad, pad), (540 + pad * 2, pad), (pad, 386 + pad * 2), (540 + pad * 2, 386 + pad * 2)],
 ):
     sheet.alpha_composite(card, pos)
-travel_png = OUT_DIR / "travel-items.png"
+travel_png = OUT_DIR / "activators.png"
 sheet.save(travel_png, "PNG", optimize=True)
 print("Generated", travel_png)

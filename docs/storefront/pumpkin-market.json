@@ -1,5 +1,5 @@
 {
-  "name": "StonyWaystones",
+  "name": "StonyObelisks",
   "category": "Utilities",
   "price_cents": 0,
   "api_version": "0.2.0",
@@ -7,13 +7,13 @@
   "rust_sdk": "0.3.0+26.4-26.70",
   "wasm_target": "wasm32-wasip3",
   "license": "Apache-2.0",
-  "source_link": "https://github.com/andreisugu/stonywaystones",
+  "source_link": "https://github.com/andreisugu/stonyobelisks",
   "pre_publish_checklist": [
     "Tag a clean release semver (e.g. v0.1.0) so Cargo/WASM version matches the Market release tag.",
-    "Retake the showcase screenshots for the 20 Obelisk / 17 Link Plate lineup, including the 4-row Chest GUI and /waystones recipes viewer, before publishing to Pumpkin Market."
+    "Capture and add fresh showcase screenshots for the 20 Obelisk / 17 Link Plate lineup, including the 4-row Chest GUI and /obelisks recipes viewer, before publishing to Pumpkin Market."
   ],
   "keywords": [
-    "waystones",
+    "obelisks",
     "teleport",
     "warp",
     "travel",
@@ -22,31 +22,18 @@
   ],
   "icon_path": "docs/storefront/icon.png",
   "description_path": "docs/storefront/pumpkin.md",
-  "screenshots": [
-    {
-      "file": "docs/storefront/screenshots/01-all-variants-showcase.png",
-      "caption": "All 20 craftable Obelisk variants and all 17 craftable Link Plate variants in natural Overworld terrain with live floating holograms."
-    },
-    {
-      "file": "docs/storefront/screenshots/02-recipe-book-variants.png",
-      "caption": "All 20 Obelisk variants stacked cleanly in a single vanilla-style Recipe Book slot alongside a live 3x3 Obelisk crafting grid."
-    },
-    {
-      "file": "docs/storefront/screenshots/03-crafted-item-tooltip.png",
-      "caption": "Freshly crafted enchanted Obelisk item with custom name, survival placement hint, and Anvil rename tip."
-    }
-  ],
+  "screenshots": [],
   "recipe_graphics": [
     {
-      "file": "docs/storefront/recipes/waystones-variants.gif",
+      "file": "docs/storefront/recipes/obelisks-variants.gif",
       "caption": "Animated crafting recipe cycling through all 20 Obelisk variants."
     },
     {
-      "file": "docs/storefront/recipes/warp-plates-variants.gif",
+      "file": "docs/storefront/recipes/link-plates-variants.gif",
       "caption": "Animated crafting recipe cycling through all 17 Link Plate variants."
     },
     {
-      "file": "docs/storefront/recipes/travel-items.png",
+      "file": "docs/storefront/recipes/activators.png",
       "caption": "Crafting recipes for Lodestar, Gilded Eye, Recall Shard (x2), and Bound Pearl (x2)."
     }
   ],
@@ -56,141 +43,233 @@
   ],
   "commands": [
     {
-      "name": "waystones",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws", "waystone", "stonywaystones"],
-      "description": "Root command for StonyWaystones — shows Page 1 command help when run with no arguments."
+      "name": "obelisks",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so",
+        "obelisk",
+        "stonyobelisks"
+      ],
+      "description": "Root command for StonyObelisks \u2014 shows Page 1 command help when run with no arguments."
     },
     {
-      "name": "waystones help [1/2]",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws help", "waystone help", "stonywaystones help"],
+      "name": "obelisks help [1/2]",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so help",
+        "obelisk help",
+        "stonyobelisks help"
+      ],
       "description": "Show paginated player (page 1) and owner/admin (page 2) command help."
     },
     {
-      "name": "waystones recipes",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws recipes", "waystone recipes", "stonywaystones recipes"],
+      "name": "obelisks recipes",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so recipes",
+        "obelisk recipes",
+        "stonyobelisks recipes"
+      ],
       "description": "Open the interactive in-game crafting recipe viewer (Java 3x3 Chest GUI with variant cycling or Bedrock SimpleForm)."
     },
     {
-      "name": "waystones info",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws info", "waystone info", "stonywaystones info"],
+      "name": "obelisks info",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so info",
+        "obelisk info",
+        "stonyobelisks info"
+      ],
       "description": "Show plugin version, Obelisk/Link Plate/player counts, revision, and active settings."
     },
     {
-      "name": "waystones list [page]",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws list", "waystone list", "stonywaystones list"],
+      "name": "obelisks list [page]",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so list",
+        "obelisk list",
+        "stonyobelisks list"
+      ],
       "description": "List all Obelisks visible to you in chat with visibility and optional coordinates."
     },
     {
-      "name": "waystones pin <obelisk>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws pin", "waystone pin", "stonywaystones pin"],
+      "name": "obelisks pin <obelisk>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so pin",
+        "obelisk pin",
+        "stonyobelisks pin"
+      ],
       "description": "Pin or unpin a visible Obelisk to the top of your personal list."
     },
     {
-      "name": "waystones hide <obelisk>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws hide", "waystone hide", "stonywaystones hide"],
+      "name": "obelisks hide <obelisk>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so hide",
+        "obelisk hide",
+        "stonyobelisks hide"
+      ],
       "description": "Hide an Obelisk from your personal GUI list without forgetting it."
     },
     {
-      "name": "waystones unhide <obelisk>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws unhide", "waystone unhide", "stonywaystones unhide"],
+      "name": "obelisks unhide <obelisk>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so unhide",
+        "obelisk unhide",
+        "stonyobelisks unhide"
+      ],
       "description": "Restore a previously hidden Obelisk to your GUI list."
     },
     {
-      "name": "waystones forget <obelisk>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws forget", "waystone forget", "stonywaystones forget"],
+      "name": "obelisks forget <obelisk>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so forget",
+        "obelisk forget",
+        "stonyobelisks forget"
+      ],
       "description": "Forget a discovered Obelisk from your personal discovery list."
     },
     {
-      "name": "waystones reorder \"<obelisk>\" <up/down/top>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws reorder", "waystone reorder", "stonywaystones reorder"],
+      "name": "obelisks reorder \"<obelisk>\" <up/down/top>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so reorder",
+        "obelisk reorder",
+        "stonyobelisks reorder"
+      ],
       "description": "Move an Obelisk up, down, or to the top of your personal GUI ordering."
     },
     {
-      "name": "waystones menu",
-      "permission": "stonywaystones:command.menu",
-      "aliases": ["sws menu", "waystone menu", "stonywaystones menu"],
+      "name": "obelisks menu",
+      "permission": "stonyobelisks:command.menu",
+      "aliases": [
+        "so menu",
+        "obelisk menu",
+        "stonyobelisks menu"
+      ],
       "description": "Open the Obelisks Chest GUI (Java) or native SimpleForm (Bedrock) from anywhere."
     },
     {
-      "name": "waystones warp <obelisk>",
-      "permission": "stonywaystones:command.warp",
-      "aliases": ["sws warp", "waystone warp", "stonywaystones warp"],
+      "name": "obelisks warp <obelisk>",
+      "permission": "stonyobelisks:command.warp",
+      "aliases": [
+        "so warp",
+        "obelisk warp",
+        "stonyobelisks warp"
+      ],
       "description": "Teleport directly to a discovered, public, or shared Obelisk."
     },
     {
-      "name": "waystones rename \"<obelisk>\" <new-name>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws rename", "waystone rename", "stonywaystones rename"],
+      "name": "obelisks rename \"<obelisk>\" <new-name>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so rename",
+        "obelisk rename",
+        "stonyobelisks rename"
+      ],
       "description": "Rename an Obelisk you own (or any Obelisk as a manager) and update its hologram and linked Link Plates."
     },
     {
-      "name": "waystones icon \"<obelisk>\" [hand/reset/<item>]",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws icon", "waystone icon", "stonywaystones icon"],
+      "name": "obelisks icon \"<obelisk>\" [hand/reset/<item>]",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so icon",
+        "obelisk icon",
+        "stonyobelisks icon"
+      ],
       "description": "Set or reset the GUI icon item of an owned Obelisk."
     },
     {
-      "name": "waystones visibility \"<obelisk>\" <discoverable/public/private>",
-      "permission": "stonywaystones:edit.visibility",
-      "aliases": ["sws visibility", "waystone visibility", "stonywaystones visibility"],
-      "description": "Set an owned Obelisk's visibility (setting Public also requires stonywaystones:visibility.public)."
+      "name": "obelisks visibility \"<obelisk>\" <discoverable/public/private>",
+      "permission": "stonyobelisks:edit.visibility",
+      "aliases": [
+        "so visibility",
+        "obelisk visibility",
+        "stonyobelisks visibility"
+      ],
+      "description": "Set an owned Obelisk's visibility (setting Public also requires stonyobelisks:visibility.public)."
     },
     {
-      "name": "waystones protect \"<obelisk>\" <on/off>",
-      "permission": "stonywaystones:edit.protection",
-      "aliases": ["sws protect", "waystone protect", "stonywaystones protect"],
+      "name": "obelisks protect \"<obelisk>\" <on/off>",
+      "permission": "stonyobelisks:edit.protection",
+      "aliases": [
+        "so protect",
+        "obelisk protect",
+        "stonyobelisks protect"
+      ],
       "description": "Enable or disable break and explosion protection on an owned Obelisk."
     },
     {
-      "name": "waystones hologram \"<name>\" <on/off>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws hologram", "waystone hologram", "stonywaystones hologram"],
+      "name": "obelisks hologram \"<name>\" <on/off>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so hologram",
+        "obelisk hologram",
+        "stonyobelisks hologram"
+      ],
       "description": "Show or hide the floating TextDisplay hologram on an owned Obelisk or Link Plate."
     },
     {
-      "name": "waystones share \"<obelisk>\" <add/remove/list> [player]",
-      "permission": "stonywaystones:edit.share",
-      "aliases": ["sws share", "waystone share", "stonywaystones share"],
+      "name": "obelisks share \"<obelisk>\" <add/remove/list> [player]",
+      "permission": "stonyobelisks:edit.share",
+      "aliases": [
+        "so share",
+        "obelisk share",
+        "stonyobelisks share"
+      ],
       "description": "Add, remove, or list players allowed to access an owned Private Obelisk."
     },
     {
-      "name": "waystones remove <obelisk>",
-      "permission": "stonywaystones:use",
-      "aliases": ["sws remove", "waystone remove", "stonywaystones remove"],
+      "name": "obelisks remove <obelisk>",
+      "permission": "stonyobelisks:use",
+      "aliases": [
+        "so remove",
+        "obelisk remove",
+        "stonyobelisks remove"
+      ],
       "description": "Dismantle an owned Obelisk cleanly from the world and storage."
     },
     {
-      "name": "waystones give <player> <item> [variant] [amount]",
-      "permission": "stonywaystones:manage",
-      "aliases": ["sws give", "waystone give", "stonywaystones give"],
+      "name": "obelisks give <player> <item> [variant] [amount]",
+      "permission": "stonyobelisks:manage",
+      "aliases": [
+        "so give",
+        "obelisk give",
+        "stonyobelisks give"
+      ],
       "description": "Give Obelisks (20 variants), Link Plates (17 variants), Lodestars, Gilded Eyes, Recall Shards, or Bound Pearls to an online player."
     },
     {
-      "name": "waystones place \"<name>\" [variant]",
-      "permission": "stonywaystones:manage",
-      "aliases": ["sws place", "waystone place", "stonywaystones place"],
+      "name": "obelisks place \"<name>\" [variant]",
+      "permission": "stonyobelisks:manage",
+      "aliases": [
+        "so place",
+        "obelisk place",
+        "stonyobelisks place"
+      ],
       "description": "Place a named Obelisk monument directly at your current position."
     },
     {
-      "name": "waystones rebuild",
-      "permission": "stonywaystones:admin",
-      "aliases": ["sws rebuild", "waystone rebuild", "stonywaystones rebuild"],
+      "name": "obelisks rebuild",
+      "permission": "stonyobelisks:admin",
+      "aliases": [
+        "so rebuild",
+        "obelisk rebuild",
+        "stonyobelisks rebuild"
+      ],
       "description": "Rebuild all stored Obelisk monuments, Link Plates, and floating holograms in loaded worlds."
     },
     {
-      "name": "waystones reload",
-      "permission": "stonywaystones:admin",
-      "aliases": ["sws reload", "waystone reload", "stonywaystones reload"],
+      "name": "obelisks reload",
+      "permission": "stonyobelisks:admin",
+      "aliases": [
+        "so reload",
+        "obelisk reload",
+        "stonyobelisks reload"
+      ],
       "description": "Hot-reload config.toml and immediately sync Obelisk and Link Plate holograms."
     }
   ]

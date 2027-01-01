@@ -1,17 +1,17 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/stonywaystones-core",
-    "crates/stonywaystones-pumpkin",
+    "crates/stonyobelisks-core",
+    "crates/stonyobelisks-pumpkin",
 ]
 
 [workspace.package]
 # Neutral placeholder; build.rs derives the real version from git tags/commits
-# (STONYWAYSTONES_VERSION / stonywaystones_core::VERSION).
+# (STONYOBELISKS_VERSION / stonyobelisks_core::VERSION).
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/andreisugu/stonywaystones"
+repository = "https://github.com/andreisugu/stonyobelisks"
 rust-version = "1.91"
 
 [workspace.dependencies]
