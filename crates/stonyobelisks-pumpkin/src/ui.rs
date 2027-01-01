@@ -20,7 +20,8 @@ use uuid::Uuid;
 use crate::items;
 use crate::monument;
 use crate::runtime::{
-    BedrockFormKind, BedrockSession, GuiSession, RecipePage, Runtime, SignPrompt, SignPromptAction,
+    BedrockFormKind, BedrockListView, BedrockSession, GuiSession, RecipePage, Runtime, SignPrompt,
+    SignPromptAction,
 };
 
 /// Number of Obelisk destination slots per Chest GUI page (3 rows of 9).
@@ -543,7 +544,7 @@ async fn open_bedrock_recipes_page(runtime: &Arc<Runtime>, player: &Player, page
         RecipePage::BoundPearlDetail => (
             "Bound Pearl (x2)".to_owned(),
             format!(
-                "Recipe (Crafting Table):\n{}\n\nUse: right-click an Obelisk while holding to bind it, then right-click anywhere to teleport back. Consumed on use.",
+                "Recipe (Crafting Table):\n{}\n\nUse: sneak + right-click an Obelisk while holding to bind it, then right-click anywhere to teleport back. Consumed on use.",
                 recipe_grid_text(&BOUND_PEARL_GRID, 2)
             ),
             vec![BACK_TO_CATEGORIES.to_owned()],
@@ -578,16 +579,15 @@ pub async fn open_obelisk_menu(
     page: usize,
 ) {
     if player.as_bedrock().is_some() {
-        open_bedrock_obelisk_form(
-            runtime,
-            player,
+        let view = BedrockListView {
             source_obelisk,
             linking_plate,
             used_lodestar,
             used_gilded_eye,
-            page.saturating_sub(1),
-        )
-        .await;
+            page: page.saturating_sub(1),
+            pin_mode: false,
+        };
+        open_bedrock_obelisk_form(runtime, player, view).await;
     } else {
         open_java_chest_gui(
             runtime,
@@ -1109,21 +1109,8 @@ pub async fn handle_gui_click(
         if let Some(src_id) = session.source_obelisk {
             if is_plain_right && carried.is_none() {
                 let is_manager = runtime.is_manager(player).await;
-                let reset_target = {
-                    let Ok(svc) = runtime.service.lock() else {
-                        return true;
-                    };
-                    let Some(ws) = svc.get_obelisk(src_id) else {
-                        return true;
-                    };
-                    let use_pedestal = svc.config().general.pedestal_block_icon;
-                    let pedestal = if use_pedestal {
-                        monument::find_world(&runtime.server, &ws.pos.coord.world)
-                            .and_then(|w| monument::detect_pedestal_icon(&w, &ws.pos.coord))
-                    } else {
-                        None
-                    };
-                    pedestal.unwrap_or_else(|| ws.variant.item_material().to_owned())
+                let Some(reset_target) = default_obelisk_icon(runtime, src_id) else {
+                    return true;
                 };
                 let res = {
                     let Ok(mut svc) = runtime.service.lock() else {
@@ -1584,19 +1571,47 @@ async fn open_sign_prompt(
     });
 }
 
-/// Opens a native Bedrock `SimpleForm` listing visible Obelisks (+ optional Manage button).
 /// Destination buttons per Bedrock list page before Prev/Next navigation appears.
 const BEDROCK_LIST_PAGE_SIZE: usize = 8;
 
-async fn open_bedrock_obelisk_form(
-    runtime: &Arc<Runtime>,
-    player: &Player,
-    source_obelisk: Option<Uuid>,
-    linking_plate: Option<Uuid>,
-    used_lodestar: bool,
-    used_gilded_eye: bool,
-    page: usize,
-) {
+/// Text of one destination button: pin star and name, then dimension, location, distance and cost
+/// (the details the Java Chest GUI shows as item lore).
+fn bedrock_destination_label(
+    ws: &Obelisk,
+    is_pinned: bool,
+    show_coords: bool,
+    distance: Option<u32>,
+    xp_cost: Option<u32>,
+) -> String {
+    let star = if is_pinned { "★ " } else { "" };
+    let mut details = short_world_name(&ws.pos.coord.world).to_owned();
+    if show_coords {
+        details.push_str(&format!(
+            " ({}, {}, {})",
+            ws.pos.coord.x, ws.pos.coord.y, ws.pos.coord.z
+        ));
+    }
+    if let Some(d) = distance {
+        details.push_str(&format!(" • {d}m"));
+    }
+    match xp_cost {
+        Some(0) => details.push_str(" • Free"),
+        Some(xp) => details.push_str(&format!(" • {xp} XP")),
+        None => {}
+    }
+    format!("{star}{}\n{details}", ws.name)
+}
+
+/// Opens a native Bedrock `SimpleForm` listing visible Obelisks (+ optional Pin / Manage buttons).
+async fn open_bedrock_obelisk_form(runtime: &Arc<Runtime>, player: &Player, view: BedrockListView) {
+    let BedrockListView {
+        source_obelisk,
+        linking_plate,
+        used_gilded_eye,
+        page,
+        pin_mode,
+        ..
+    } = view;
     let Some(bedrock) = player.as_bedrock() else {
         return;
     };
@@ -1623,21 +1638,16 @@ async fn open_bedrock_obelisk_form(
         can_manage,
         can_manage_plate,
         show_coords,
-        xp_costs,
+        global_plate_holo,
+        pinned_ids,
+        travel_info,
     ) = {
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        let mut visible =
+        // Same order as the Java GUI: pins first, then the player's `/so reorder` order.
+        let visible =
             svc.visible_obelisks_for(player_uuid, &player_name, is_manager, source_obelisk, false);
-        // Group dimensions together and sort names within them for scannable long lists.
-        visible.sort_by(|a, b| {
-            a.pos
-                .coord
-                .world
-                .cmp(&b.pos.coord.world)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
         let src = source_obelisk.and_then(|id| svc.get_obelisk(id).cloned());
         let plate_obj = linking_plate.and_then(|id| svc.get_link_plate(id).cloned());
         let can_manage = src
@@ -1646,14 +1656,20 @@ async fn open_bedrock_obelisk_form(
         let can_manage_plate = plate_obj
             .as_ref()
             .is_some_and(|p| svc.can_edit_plate(p, player_uuid, is_manager));
-        let costs: Vec<u32> = visible
+        let pinned: Vec<Uuid> = svc
+            .player_profile(player_uuid)
+            .map(|p| p.pinned.clone())
+            .unwrap_or_default();
+        let travel: Vec<(Option<u32>, u32)> = visible
             .iter()
             .map(|w| {
                 let cross = !origin_coord.world.eq_ignore_ascii_case(&w.pos.coord.world);
                 let dist = origin_coord
                     .horizontal_distance(&w.pos.coord)
                     .map(|d| d.round() as u32);
-                svc.compute_xp_cost_with(cross, dist, &bypass, benefits.xp_cost_multiplier)
+                let xp =
+                    svc.compute_xp_cost_with(cross, dist, &bypass, benefits.xp_cost_multiplier);
+                (dist, xp)
             })
             .collect();
         (
@@ -1663,7 +1679,9 @@ async fn open_bedrock_obelisk_form(
             can_manage,
             can_manage_plate,
             svc.config().general.show_coordinates_in_gui,
-            costs,
+            svc.config().general.display_link_plate_nameplates,
+            pinned,
+            travel,
         )
     };
 
@@ -1674,10 +1692,13 @@ async fn open_bedrock_obelisk_form(
     } else {
         "StonyObelisks".to_owned()
     };
+    let pin_mode = pin_mode && linking_plate.is_none();
     let subtitle = if visible.is_empty() {
         "No other Obelisks available yet. Discover or place more Obelisks!".to_owned()
     } else if linking_plate.is_some() {
         "Select a destination Obelisk for this Link Plate:".to_owned()
+    } else if pin_mode {
+        "Select an Obelisk to pin or unpin it:".to_owned()
     } else {
         "Select an Obelisk to teleport:".to_owned()
     };
@@ -1699,25 +1720,19 @@ async fn open_bedrock_obelisk_form(
         SimpleFormBuilder::new(TextComponent::text(&title), TextComponent::text(&subtitle));
 
     let mut targets = Vec::with_capacity(BEDROCK_LIST_PAGE_SIZE);
-    for (ws, xp) in visible
+    for (ws, (dist, xp)) in visible
         .iter()
-        .zip(xp_costs.iter())
+        .zip(travel_info.iter())
         .skip(start)
         .take(BEDROCK_LIST_PAGE_SIZE)
     {
-        let mut label = ws.name.clone();
-        if show_coords {
-            label.push_str(&format!(
-                "\n{} ({}, {}, {})",
-                short_world_name(&ws.pos.coord.world),
-                ws.pos.coord.x,
-                ws.pos.coord.y,
-                ws.pos.coord.z
-            ));
-        }
-        if *xp > 0 && linking_plate.is_none() {
-            label.push_str(&format!(" • {xp} XP"));
-        }
+        let label = bedrock_destination_label(
+            ws,
+            pinned_ids.contains(&ws.id),
+            show_coords,
+            *dist,
+            linking_plate.is_none().then_some(*xp),
+        );
         form = form.button(TextComponent::text(&label), None);
         targets.push(ws.id);
     }
@@ -1729,7 +1744,18 @@ async fn open_bedrock_obelisk_form(
         form = form.button(TextComponent::text("Next Page >>"), None);
     }
 
-    let has_manage_button = source_ws.is_some() && can_manage && linking_plate.is_none();
+    let has_pin_button = total > 0 && linking_plate.is_none();
+    if has_pin_button {
+        let label = if pin_mode {
+            "Done Pinning"
+        } else {
+            "Pin / Unpin Obelisks"
+        };
+        form = form.button(TextComponent::text(label), None);
+    }
+
+    let has_manage_button =
+        source_ws.is_some() && can_manage && linking_plate.is_none() && !pin_mode;
     if has_manage_button {
         form = form.button(TextComponent::text("Manage This Obelisk"), None);
     }
@@ -1738,12 +1764,15 @@ async fn open_bedrock_obelisk_form(
     if let Some(ref plate) = linking_plate_obj
         && has_plate_hologram_button
     {
-        let label = if plate.show_hologram {
-            "Toggle Hologram (Shown)"
+        let mut label = if plate.show_hologram {
+            "Toggle Hologram (Shown)".to_owned()
         } else {
-            "Toggle Hologram (Hidden)"
+            "Toggle Hologram (Hidden)".to_owned()
         };
-        form = form.button(TextComponent::text(label), None);
+        if !global_plate_holo {
+            label.push_str("\nGlobally disabled in config.toml");
+        }
+        form = form.button(TextComponent::text(&label), None);
     }
 
     let form_id = bedrock.open_form(form.build()).await;
@@ -1753,14 +1782,15 @@ async fn open_bedrock_obelisk_form(
             BedrockSession {
                 player_uuid,
                 kind: BedrockFormKind::ObeliskList {
-                    source_obelisk,
-                    linking_plate,
-                    used_lodestar,
-                    used_gilded_eye,
+                    view: BedrockListView {
+                        page,
+                        pin_mode,
+                        ..view
+                    },
                     targets,
-                    page,
                     has_prev_button,
                     has_next_button,
+                    has_pin_button,
                     has_manage_button,
                     has_plate_hologram_button,
                 },
@@ -1792,50 +1822,64 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, obeli
         }
         ws.clone()
     };
-    let can_public = runtime.can_public_visibility(player).await;
-    let original_visibility_public = ws.visibility == Visibility::Public;
-    let offered_public = can_public || original_visibility_public;
-    let (vis_options, vis_idx) = if offered_public {
-        (
-            vec![
-                "Discoverable".to_owned(),
-                "Public".to_owned(),
-                "Private".to_owned(),
-            ],
-            match ws.visibility {
-                Visibility::Discoverable => 0,
-                Visibility::Public => 1,
-                Visibility::Private => 2,
-            },
-        )
-    } else {
-        (
-            vec!["Discoverable".to_owned(), "Private".to_owned()],
-            match ws.visibility {
-                Visibility::Private => 1,
-                _ => 0,
-            },
-        )
+    // Only show the controls this player is allowed to use, like the Java toolbar.
+    let fields = BedrockManageFields {
+        visibility: runtime.can_edit_visibility(player).await,
+        protection: runtime.can_edit_protection(player).await,
+        share: runtime.can_edit_share(player).await,
+        offered_public: runtime.can_public_visibility(player).await
+            || ws.visibility == Visibility::Public,
     };
-    let form = CustomFormBuilder::new(TextComponent::text(&format!("Manage: {}", ws.name)))
+    let global_holo = runtime
+        .service
+        .lock()
+        .map(|s| s.config().general.display_nameplates)
+        .unwrap_or(true);
+
+    let mut form = CustomFormBuilder::new(TextComponent::text(&format!("Manage: {}", ws.name)))
         .input(
             TextComponent::text("Obelisk Name"),
             "Enter name",
             ws.name.clone(),
-        )
-        .dropdown(TextComponent::text("Visibility"), vis_options, vis_idx)
-        .toggle(TextComponent::text("Protected"), ws.protected)
-        .toggle(TextComponent::text("Show Hologram"), ws.show_hologram)
-        .input(
+        );
+    if fields.visibility {
+        let (options, index): (&[&str], u32) = if fields.offered_public {
+            let index = match ws.visibility {
+                Visibility::Discoverable => 0,
+                Visibility::Public => 1,
+                Visibility::Private => 2,
+            };
+            (&["Discoverable", "Public", "Private"], index)
+        } else {
+            let index = u32::from(ws.visibility == Visibility::Private);
+            (&["Discoverable", "Private"], index)
+        };
+        let options = options.iter().map(|o| (*o).to_owned()).collect();
+        form = form.dropdown(TextComponent::text("Visibility"), options, index);
+    }
+    if fields.protection {
+        form = form.toggle(TextComponent::text("Protected"), ws.protected);
+    }
+    let holo_label = if global_holo {
+        "Show Hologram"
+    } else {
+        "Show Hologram (globally disabled in config.toml)"
+    };
+    form = form.toggle(TextComponent::text(holo_label), ws.show_hologram);
+    if fields.share {
+        form = form.input(
             TextComponent::text("Shared Players (comma-separated)"),
             "Alice, Bob",
             ws.shared_with.join(", "),
-        )
+        );
+    }
+    let form = form
         .input(
             TextComponent::text("GUI Icon Item (e.g. beacon)"),
             "minecraft:beacon",
             ws.icon_item.clone(),
         )
+        .toggle(TextComponent::text("Reset Icon to Default"), false)
         .build();
 
     let form_id = bedrock.open_form(form).await;
@@ -1843,15 +1887,46 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, obeli
         forms.insert(
             form_id,
             BedrockSession {
-                player_uuid: Runtime::uuid_of(player),
-                kind: BedrockFormKind::ManageObelisk {
-                    obelisk_id,
-                    offered_public,
-                    original_visibility_public,
-                },
+                player_uuid,
+                kind: BedrockFormKind::ManageObelisk { obelisk_id, fields },
             },
         );
     }
+}
+
+/// Default GUI icon for an Obelisk: the pedestal block under it (if enabled), else its variant item.
+fn default_obelisk_icon(runtime: &Arc<Runtime>, obelisk_id: Uuid) -> Option<String> {
+    let svc = runtime.service.lock().ok()?;
+    let ws = svc.get_obelisk(obelisk_id)?;
+    let pedestal = if svc.config().general.pedestal_block_icon {
+        monument::find_world(&runtime.server, &ws.pos.coord.world)
+            .and_then(|w| monument::detect_pedestal_icon(&w, &ws.pos.coord))
+    } else {
+        None
+    };
+    Some(pedestal.unwrap_or_else(|| ws.variant.item_material().to_owned()))
+}
+
+/// Splits an edited comma-separated share list into `(to_remove, to_add)` against `existing`, so
+/// untouched entries are never removed and re-added (which could hit the share limit).
+fn share_changes(existing: &[String], raw: &str) -> (Vec<String>, Vec<String>) {
+    let mut wanted: Vec<&str> = Vec::new();
+    for name in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !wanted.iter().any(|w| w.eq_ignore_ascii_case(name)) {
+            wanted.push(name);
+        }
+    }
+    let to_remove = existing
+        .iter()
+        .filter(|old| !wanted.iter().any(|w| w.eq_ignore_ascii_case(old)))
+        .cloned()
+        .collect();
+    let to_add = wanted
+        .into_iter()
+        .filter(|w| !existing.iter().any(|old| old.eq_ignore_ascii_case(w)))
+        .map(ToOwned::to_owned)
+        .collect();
+    (to_remove, to_add)
 }
 
 /// Parsed action from a Bedrock `ObeliskList` `SimpleForm` submission.
@@ -1860,6 +1935,7 @@ pub(crate) enum BedrockListAction {
     SelectTarget(usize),
     PrevPage,
     NextPage,
+    TogglePinMode,
     OpenManage,
     TogglePlateHologram,
     Ignored,
@@ -1868,12 +1944,13 @@ pub(crate) enum BedrockListAction {
 /// Parses a Bedrock `ObeliskList` form response cleanly.
 ///
 /// Button order on the form: page targets, then optional Prev, optional Next,
-/// optional Manage, optional plate hologram toggle.
+/// optional Pin mode, optional Manage, optional plate hologram toggle.
 pub(crate) fn parse_bedrock_list_action(
     response_data: Option<String>,
     targets_len: usize,
     has_prev_button: bool,
     has_next_button: bool,
+    has_pin_button: bool,
     has_manage_button: bool,
     has_plate_hologram_button: bool,
 ) -> BedrockListAction {
@@ -1897,6 +1974,12 @@ pub(crate) fn parse_bedrock_list_action(
         }
         idx -= 1;
     }
+    if has_pin_button {
+        if idx == 0 {
+            return BedrockListAction::TogglePinMode;
+        }
+        idx -= 1;
+    }
     if has_manage_button {
         if idx == 0 {
             return BedrockListAction::OpenManage;
@@ -1909,56 +1992,77 @@ pub(crate) fn parse_bedrock_list_action(
     BedrockListAction::Ignored
 }
 
+/// Which optional controls a `ManageObelisk` form showed (permission dependent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BedrockManageFields {
+    /// Visibility dropdown.
+    pub visibility: bool,
+    /// Protection toggle.
+    pub protection: bool,
+    /// Shared players input.
+    pub share: bool,
+    /// Whether the dropdown offered the `Public` option.
+    pub offered_public: bool,
+}
+
 /// Parsed fields from a Bedrock `ManageObelisk` `CustomForm` submission.
+///
+/// `None` means the control was not shown or was left blank, so nothing changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BedrockManageInput {
     pub new_name: Option<String>,
-    pub visibility: Visibility,
-    pub protected: bool,
-    pub show_hologram: bool,
-    pub shared_raw: String,
+    pub visibility: Option<Visibility>,
+    pub protected: Option<bool>,
+    pub show_hologram: Option<bool>,
+    pub shared_raw: Option<String>,
     pub icon_item: Option<String>,
+    pub reset_icon: bool,
 }
 
 /// Parses a Bedrock `ManageObelisk` `CustomForm` response cleanly.
 pub(crate) fn parse_bedrock_manage_form(
     response_data: Option<String>,
-    offered_public: bool,
+    fields: BedrockManageFields,
 ) -> Option<BedrockManageInput> {
     let FormResponse::Custom(values) = FormResponse::parse(response_data) else {
         return None;
     };
-    let new_name = values
-        .first()
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-    let visibility = if offered_public {
-        match values.get(1).and_then(|v| v.as_u64()) {
-            Some(1) => Visibility::Public,
-            Some(2) => Visibility::Private,
-            _ => Visibility::Discoverable,
+    // Values arrive in the order the controls were added.
+    let mut values = values.into_iter();
+    let non_blank = |v: Option<serde_json::Value>| {
+        v.as_ref()
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let new_name = non_blank(values.next());
+    let visibility = if fields.visibility {
+        let index = values.next().and_then(|v| v.as_u64());
+        match (fields.offered_public, index) {
+            (_, Some(0)) => Some(Visibility::Discoverable),
+            (true, Some(1)) => Some(Visibility::Public),
+            (true, Some(2)) | (false, Some(1)) => Some(Visibility::Private),
+            _ => None,
         }
     } else {
-        match values.get(1).and_then(|v| v.as_u64()) {
-            Some(1) => Visibility::Private,
-            _ => Visibility::Discoverable,
-        }
+        None
     };
-    let protected = values.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
-    let show_hologram = values.get(3).and_then(|v| v.as_bool()).unwrap_or(true);
-    let shared_raw = values
-        .get(4)
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_owned();
-    let icon_item = values
-        .get(5)
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
+    let protected = if fields.protection {
+        values.next().and_then(|v| v.as_bool())
+    } else {
+        None
+    };
+    let show_hologram = values.next().and_then(|v| v.as_bool());
+    let shared_raw = if fields.share {
+        values
+            .next()
+            .and_then(|v| v.as_str().map(ToOwned::to_owned))
+    } else {
+        None
+    };
+    let icon_item = non_blank(values.next());
+    let reset_icon = values.next().and_then(|v| v.as_bool()).unwrap_or(false);
     Some(BedrockManageInput {
         new_name,
         visibility,
@@ -1966,7 +2070,144 @@ pub(crate) fn parse_bedrock_manage_form(
         show_hologram,
         shared_raw,
         icon_item,
+        reset_icon,
     })
+}
+
+/// Applies a submitted `ManageObelisk` form, re-checking permissions at submit time.
+async fn apply_bedrock_manage_input(
+    runtime: &Arc<Runtime>,
+    player: &Player,
+    obelisk_id: Uuid,
+    parsed: BedrockManageInput,
+) {
+    let player_uuid = Runtime::uuid_of(player);
+    let is_manager = runtime.is_manager(player).await;
+    let can_edit_vis = runtime.can_edit_visibility(player).await;
+    let can_public = runtime.can_public_visibility(player).await;
+    let can_edit_prot = runtime.can_edit_protection(player).await;
+    let can_edit_share = runtime.can_edit_share(player).await;
+    let share_benefits = runtime.effective_benefits_for(player).await;
+    let bypass_share_limit = runtime.bypasses_share_limit(player).await;
+    let icon = if parsed.reset_icon {
+        default_obelisk_icon(runtime, obelisk_id)
+    } else {
+        parsed.icon_item.clone()
+    };
+
+    let fail = |err: &stonyobelisks_core::Error| {
+        Runtime::send_player(
+            player,
+            &format!("&6[SO]&r &c{}", Runtime::format_error(err)),
+        );
+    };
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+
+    let updated = {
+        let Ok(mut svc) = runtime.service.lock() else {
+            return;
+        };
+        let Some(current) = svc.get_obelisk(obelisk_id).cloned() else {
+            return;
+        };
+        if !svc.can_edit(&current, player_uuid, is_manager) {
+            Runtime::send_player(
+                player,
+                "&6[SO]&r &cOnly the obelisk owner or a manager can manage it.",
+            );
+            return;
+        }
+        let visibility = parsed
+            .visibility
+            .filter(|v| can_edit_vis && *v != current.visibility);
+        if visibility == Some(Visibility::Public) && !can_public {
+            Runtime::send_player(
+                player,
+                "&6[SO]&r &cYou do not have permission (requires stonyobelisks:visibility.public).",
+            );
+            return;
+        }
+        if let Some(ref name) = parsed.new_name
+            && *name != current.name
+            && let Err(err) = svc.rename_obelisk(obelisk_id, Some(player_uuid), is_manager, name)
+        {
+            fail(&err);
+            return;
+        }
+        // Past this point a failure is reported but the remaining fields still apply, so the
+        // nameplates below always match what was saved.
+        if let Some(next) = visibility
+            && let Err(err) = svc.set_visibility(obelisk_id, Some(player_uuid), is_manager, next)
+        {
+            fail(&err);
+        }
+        if let Some(next) = parsed.protected.filter(|_| can_edit_prot)
+            && let Err(err) = svc.set_protected(obelisk_id, Some(player_uuid), is_manager, next)
+        {
+            fail(&err);
+        }
+        if let Some(next) = parsed.show_hologram
+            && let Err(err) = svc.set_show_hologram(obelisk_id, Some(player_uuid), is_manager, next)
+        {
+            fail(&err);
+        }
+        if let Some(ref icon) = icon
+            && !icon.eq_ignore_ascii_case(&current.icon_item)
+            && let Err(err) = svc.set_icon(obelisk_id, Some(player_uuid), is_manager, icon)
+        {
+            fail(&err);
+        }
+        if let Some(ref raw) = parsed.shared_raw
+            && can_edit_share
+        {
+            let (to_remove, to_add) = share_changes(&current.shared_with, raw);
+            for name in to_remove {
+                match svc.share_remove(obelisk_id, Some(player_uuid), is_manager, &name) {
+                    Ok(true) => removed.push(name),
+                    Ok(false) => {}
+                    Err(err) => fail(&err),
+                }
+            }
+            for name in to_add {
+                match svc.share_add(
+                    obelisk_id,
+                    Some(player_uuid),
+                    is_manager,
+                    &name,
+                    share_benefits.max_shared_per_obelisk,
+                    bypass_share_limit,
+                ) {
+                    Ok(true) => added.push(name),
+                    Ok(false) => {}
+                    Err(err) => fail(&err),
+                }
+            }
+        }
+        svc.get_obelisk(obelisk_id).cloned()
+    };
+
+    let Some(ws) = updated else {
+        return;
+    };
+    refresh_obelisk_nameplate(runtime, &ws).await;
+    refresh_plates_targeting_obelisk(runtime, ws.id).await;
+    Runtime::send_player(
+        player,
+        &format!("&6[SO]&r &aUpdated Obelisk &f{}&a.", ws.name),
+    );
+    if !added.is_empty() {
+        Runtime::send_player(
+            player,
+            &format!("&6[SO]&r &aShared with: &f{}&a.", added.join(", ")),
+        );
+    }
+    if !removed.is_empty() {
+        Runtime::send_player(
+            player,
+            &format!("&6[SO]&r &eUnshared: &f{}&e.", removed.join(", ")),
+        );
+    }
 }
 
 /// Routes a `BedrockFormResponseEvent` back to the owning `BedrockSession`.
@@ -1992,14 +2233,11 @@ pub async fn handle_bedrock_form_response(
 
     match session.kind {
         BedrockFormKind::ObeliskList {
-            source_obelisk,
-            linking_plate,
-            used_lodestar,
-            used_gilded_eye,
+            view,
             targets,
-            page,
             has_prev_button,
             has_next_button,
+            has_pin_button,
             has_manage_button,
             has_plate_hologram_button,
         } => match parse_bedrock_list_action(
@@ -2007,49 +2245,69 @@ pub async fn handle_bedrock_form_response(
             targets.len(),
             has_prev_button,
             has_next_button,
+            has_pin_button,
             has_manage_button,
             has_plate_hologram_button,
         ) {
             BedrockListAction::PrevPage => {
-                open_bedrock_obelisk_form(
-                    runtime,
-                    player,
-                    source_obelisk,
-                    linking_plate,
-                    used_lodestar,
-                    used_gilded_eye,
-                    page.saturating_sub(1),
-                )
-                .await;
+                let page = view.page.saturating_sub(1);
+                open_bedrock_obelisk_form(runtime, player, BedrockListView { page, ..view }).await;
             }
             BedrockListAction::NextPage => {
-                open_bedrock_obelisk_form(
-                    runtime,
-                    player,
-                    source_obelisk,
-                    linking_plate,
-                    used_lodestar,
-                    used_gilded_eye,
-                    page + 1,
-                )
-                .await;
+                let page = view.page + 1;
+                open_bedrock_obelisk_form(runtime, player, BedrockListView { page, ..view }).await;
+            }
+            BedrockListAction::TogglePinMode => {
+                let pin_mode = !view.pin_mode;
+                open_bedrock_obelisk_form(runtime, player, BedrockListView { pin_mode, ..view })
+                    .await;
             }
             BedrockListAction::SelectTarget(idx) => {
-                let target_id = targets[idx];
-                if let Some(plate_id) = linking_plate {
+                let Some(&target_id) = targets.get(idx) else {
+                    return;
+                };
+                if view.pin_mode {
+                    let player_name = player.get_name();
+                    let toggled = {
+                        let Ok(mut svc) = runtime.service.lock() else {
+                            return;
+                        };
+                        svc.toggle_pin(player_uuid, &player_name, target_id)
+                    };
+                    match toggled {
+                        Ok(pinned) => {
+                            let verb = if pinned { "Pinned" } else { "Unpinned" };
+                            Runtime::send_actionbar(player, &format!("&e{verb} obelisk"));
+                        }
+                        Err(err) => Runtime::send_player(
+                            player,
+                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
+                        ),
+                    }
+                    open_bedrock_obelisk_form(runtime, player, view).await;
+                    return;
+                }
+                if let Some(plate_id) = view.linking_plate {
                     let is_manager = runtime.is_manager(player).await;
                     let res = {
                         let Ok(mut svc) = runtime.service.lock() else {
                             return;
                         };
                         svc.link_link_plate(plate_id, target_id, Some(player_uuid), is_manager)
+                            .map(|p| {
+                                let target_name = svc
+                                    .get_obelisk(target_id)
+                                    .map(|w| w.name.clone())
+                                    .unwrap_or_else(|| target_id.to_string());
+                                (p, target_name)
+                            })
                     };
                     match res {
-                        Ok(p) => {
+                        Ok((p, target_name)) => {
                             refresh_link_plate_nameplate(runtime, &p).await;
                             Runtime::send_player(
                                 player,
-                                &format!("&6[SO]&r &aLinked Link Plate &f{}&a.", p.name),
+                                &format!("&6[SO]&r &aLinked &f{}&a -> &f{target_name}&a.", p.name),
                             );
                         }
                         Err(err) => Runtime::send_player(
@@ -2063,13 +2321,13 @@ pub async fn handle_bedrock_form_response(
                     .start_warp(
                         player,
                         target_id,
-                        used_lodestar,
-                        used_gilded_eye && runtime.activators_waive_xp(),
+                        view.used_lodestar,
+                        view.used_gilded_eye && runtime.activators_waive_xp(),
                     )
                     .await
                 {
                     Ok(()) => {
-                        if used_gilded_eye {
+                        if view.used_gilded_eye {
                             consume_one_matching_hand_item(player, "gilded_eye").await;
                         }
                     }
@@ -2080,12 +2338,12 @@ pub async fn handle_bedrock_form_response(
                 }
             }
             BedrockListAction::OpenManage => {
-                if let Some(src_id) = source_obelisk {
+                if let Some(src_id) = view.source_obelisk {
                     open_bedrock_manage_form(runtime, player, src_id).await;
                 }
             }
             BedrockListAction::TogglePlateHologram => {
-                if let Some(plate_id) = linking_plate {
+                if let Some(plate_id) = view.linking_plate {
                     let is_manager = runtime.is_manager(player).await;
                     let updated = {
                         let Ok(mut svc) = runtime.service.lock() else {
@@ -2116,6 +2374,7 @@ pub async fn handle_bedrock_form_response(
                                     plate.name
                                 ),
                             );
+                            open_bedrock_obelisk_form(runtime, player, view).await;
                         }
                         Err(err) => Runtime::send_player(
                             player,
@@ -2126,154 +2385,11 @@ pub async fn handle_bedrock_form_response(
             }
             BedrockListAction::Ignored => {}
         },
-        BedrockFormKind::ManageObelisk {
-            obelisk_id,
-            offered_public,
-            original_visibility_public,
-        } => {
-            let Some(parsed) = parse_bedrock_manage_form(response_data, offered_public) else {
+        BedrockFormKind::ManageObelisk { obelisk_id, fields } => {
+            let Some(parsed) = parse_bedrock_manage_form(response_data, fields) else {
                 return;
             };
-            let is_manager = runtime.is_manager(player).await;
-            let can_edit_vis = runtime.can_edit_visibility(player).await;
-            let can_public = runtime.can_public_visibility(player).await;
-            let can_edit_prot = runtime.can_edit_protection(player).await;
-            let can_edit_share = runtime.can_edit_share(player).await;
-            let share_benefits = runtime.effective_benefits_for(player).await;
-            let bypass_share_limit = runtime.bypasses_share_limit(player).await;
-            if can_edit_vis
-                && parsed.visibility == Visibility::Public
-                && !can_public
-                && !original_visibility_public
-            {
-                Runtime::send_player(
-                    player,
-                    "&6[SO]&r &cYou do not have permission (requires stonyobelisks:visibility.public).",
-                );
-                return;
-            }
-
-            let updated = {
-                let Ok(mut svc) = runtime.service.lock() else {
-                    return;
-                };
-                let Some(current) = svc.get_obelisk(obelisk_id) else {
-                    return;
-                };
-                if !svc.can_edit(current, player_uuid, is_manager) {
-                    Runtime::send_player(
-                        player,
-                        "&6[SO]&r &cOnly the obelisk owner or a manager can manage it.",
-                    );
-                    return;
-                }
-                if let Some(ref name) = parsed.new_name {
-                    let current_name = svc
-                        .get_obelisk(obelisk_id)
-                        .map(|w| w.name.clone())
-                        .unwrap_or_default();
-                    if !name.eq(&current_name)
-                        && let Err(err) =
-                            svc.rename_obelisk(obelisk_id, Some(player_uuid), is_manager, name)
-                    {
-                        Runtime::send_player(
-                            player,
-                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
-                        );
-                        return;
-                    }
-                }
-                if can_edit_vis
-                    && let Err(err) = svc.set_visibility(
-                        obelisk_id,
-                        Some(player_uuid),
-                        is_manager,
-                        parsed.visibility,
-                    )
-                {
-                    Runtime::send_player(
-                        player,
-                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
-                    );
-                    return;
-                }
-                if can_edit_prot
-                    && let Err(err) = svc.set_protected(
-                        obelisk_id,
-                        Some(player_uuid),
-                        is_manager,
-                        parsed.protected,
-                    )
-                {
-                    Runtime::send_player(
-                        player,
-                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
-                    );
-                    return;
-                }
-                if let Err(err) = svc.set_show_hologram(
-                    obelisk_id,
-                    Some(player_uuid),
-                    is_manager,
-                    parsed.show_hologram,
-                ) {
-                    Runtime::send_player(
-                        player,
-                        &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
-                    );
-                    return;
-                }
-                if let Some(ref icon) = parsed.icon_item {
-                    let current_icon = svc
-                        .get_obelisk(obelisk_id)
-                        .map(|w| w.icon_item.clone())
-                        .unwrap_or_default();
-                    if !icon.eq_ignore_ascii_case(&current_icon)
-                        && let Err(err) =
-                            svc.set_icon(obelisk_id, Some(player_uuid), is_manager, icon)
-                    {
-                        Runtime::send_player(
-                            player,
-                            &format!("&6[SO]&r &c{}", Runtime::format_error(&err)),
-                        );
-                        return;
-                    }
-                }
-                if can_edit_share {
-                    let existing: Vec<String> = svc
-                        .get_obelisk(obelisk_id)
-                        .map(|w| w.shared_with.clone())
-                        .unwrap_or_default();
-                    for old in existing {
-                        let _ = svc.share_remove(obelisk_id, Some(player_uuid), is_manager, &old);
-                    }
-                    for entry in parsed
-                        .shared_raw
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let _ = svc.share_add(
-                            obelisk_id,
-                            Some(player_uuid),
-                            is_manager,
-                            entry,
-                            share_benefits.max_shared_per_obelisk,
-                            bypass_share_limit,
-                        );
-                    }
-                }
-                svc.get_obelisk(obelisk_id).cloned()
-            };
-
-            if let Some(ws) = updated {
-                refresh_obelisk_nameplate(runtime, &ws).await;
-                refresh_plates_targeting_obelisk(runtime, ws.id).await;
-                Runtime::send_player(
-                    player,
-                    &format!("&6[SO]&r &aUpdated Obelisk &f{}&a.", ws.name),
-                );
-            }
+            apply_bedrock_manage_input(runtime, player, obelisk_id, parsed).await;
         }
         BedrockFormKind::RecipeViewer { page } => {
             let FormResponse::Simple(idx) = FormResponse::parse(response_data) else {
@@ -2507,8 +2623,9 @@ pub fn short_world_name(world: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{
-        BedrockListAction, BedrockManageInput, FormResponse, parse_bedrock_list_action,
-        parse_bedrock_manage_form, pretty_item, recipe_grid_text,
+        BedrockListAction, BedrockManageFields, BedrockManageInput, FormResponse,
+        parse_bedrock_list_action, parse_bedrock_manage_form, pretty_item, recipe_grid_text,
+        share_changes,
     };
     use stonyobelisks_core::Visibility;
 
@@ -2547,77 +2664,146 @@ mod tests {
     fn bedrock_list_action_handles_targets_nav_manage_and_plate_hologram() {
         // targets=3, prev+next+manage all present: buttons are [t0,t1,t2,Prev,Next,Manage]
         assert_eq!(
-            parse_bedrock_list_action(Some("1".to_owned()), 3, true, true, true, false),
+            parse_bedrock_list_action(Some("1".to_owned()), 3, true, true, false, true, false),
             BedrockListAction::SelectTarget(1)
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("3".to_owned()), 3, true, true, true, false),
+            parse_bedrock_list_action(Some("3".to_owned()), 3, true, true, false, true, false),
             BedrockListAction::PrevPage
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("4".to_owned()), 3, true, true, true, false),
+            parse_bedrock_list_action(Some("4".to_owned()), 3, true, true, false, true, false),
             BedrockListAction::NextPage
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("5".to_owned()), 3, true, true, true, false),
+            parse_bedrock_list_action(Some("5".to_owned()), 3, true, true, false, true, false),
             BedrockListAction::OpenManage
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("6".to_owned()), 3, true, true, true, false),
+            parse_bedrock_list_action(Some("6".to_owned()), 3, true, true, false, true, false),
             BedrockListAction::Ignored
         );
         // no prev on first page: [t0,t1,t2,Next,Manage]
         assert_eq!(
-            parse_bedrock_list_action(Some("3".to_owned()), 3, false, true, true, false),
+            parse_bedrock_list_action(Some("3".to_owned()), 3, false, true, false, true, false),
             BedrockListAction::NextPage
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("4".to_owned()), 3, false, true, true, false),
+            parse_bedrock_list_action(Some("4".to_owned()), 3, false, true, false, true, false),
             BedrockListAction::OpenManage
         );
         // plate hologram after manage: [t0,t1,t2,Manage,Hologram]
         assert_eq!(
-            parse_bedrock_list_action(Some("4".to_owned()), 3, false, false, true, true),
+            parse_bedrock_list_action(Some("4".to_owned()), 3, false, false, false, true, true),
             BedrockListAction::TogglePlateHologram
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("5".to_owned()), 3, false, false, true, true),
+            parse_bedrock_list_action(Some("5".to_owned()), 3, false, false, false, true, true),
             BedrockListAction::Ignored
         );
         assert_eq!(
-            parse_bedrock_list_action(None, 3, true, true, true, false),
+            parse_bedrock_list_action(None, 3, true, true, false, true, false),
             BedrockListAction::Ignored
         );
     }
 
     #[test]
     fn bedrock_manage_form_parses_all_fields_including_custom_icon() {
-        let json = r#"["Starfall Spire", 1, false, true, "Alice, Bob", "minecraft:beacon"]"#;
-        let parsed = parse_bedrock_manage_form(Some(json.to_owned()), true);
+        let all = BedrockManageFields {
+            visibility: true,
+            protection: true,
+            share: true,
+            offered_public: true,
+        };
+        let json = r#"["Starfall Spire", 1, false, true, "Alice, Bob", "minecraft:beacon", false]"#;
         assert_eq!(
-            parsed,
+            parse_bedrock_manage_form(Some(json.to_owned()), all),
             Some(BedrockManageInput {
                 new_name: Some("Starfall Spire".to_owned()),
-                visibility: Visibility::Public,
-                protected: false,
-                show_hologram: true,
-                shared_raw: "Alice, Bob".to_owned(),
+                visibility: Some(Visibility::Public),
+                protected: Some(false),
+                show_hologram: Some(true),
+                shared_raw: Some("Alice, Bob".to_owned()),
                 icon_item: Some("minecraft:beacon".to_owned()),
+                reset_icon: false,
             })
         );
 
-        let restricted = r#"["", 1, true, false, "", ""]"#;
-        let parsed_restricted = parse_bedrock_manage_form(Some(restricted.to_owned()), false);
+        let private_only = BedrockManageFields {
+            offered_public: false,
+            ..all
+        };
+        let restricted = r#"["", 1, true, false, "", "", true]"#;
         assert_eq!(
-            parsed_restricted,
+            parse_bedrock_manage_form(Some(restricted.to_owned()), private_only),
             Some(BedrockManageInput {
                 new_name: None,
-                visibility: Visibility::Private,
-                protected: true,
-                show_hologram: false,
-                shared_raw: String::new(),
+                visibility: Some(Visibility::Private),
+                protected: Some(true),
+                show_hologram: Some(false),
+                shared_raw: Some(String::new()),
                 icon_item: None,
+                reset_icon: true,
             })
+        );
+    }
+
+    #[test]
+    fn bedrock_manage_form_skips_controls_that_were_not_shown() {
+        let none = BedrockManageFields {
+            visibility: false,
+            protection: false,
+            share: false,
+            offered_public: false,
+        };
+        let json = r#"["Spire", false, "beacon", false]"#;
+        assert_eq!(
+            parse_bedrock_manage_form(Some(json.to_owned()), none),
+            Some(BedrockManageInput {
+                new_name: Some("Spire".to_owned()),
+                visibility: None,
+                protected: None,
+                show_hologram: Some(false),
+                shared_raw: None,
+                icon_item: Some("beacon".to_owned()),
+                reset_icon: false,
+            })
+        );
+    }
+
+    #[test]
+    fn bedrock_list_action_handles_pin_mode_button() {
+        // [t0,t1,Next,Pin,Manage]
+        for (response, expected) in [
+            ("2", BedrockListAction::NextPage),
+            ("3", BedrockListAction::TogglePinMode),
+            ("4", BedrockListAction::OpenManage),
+        ] {
+            assert_eq!(
+                parse_bedrock_list_action(
+                    Some(response.to_owned()),
+                    2,
+                    false,
+                    true,
+                    true,
+                    true,
+                    false
+                ),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn share_changes_only_touches_edited_entries() {
+        let existing = vec!["Alice".to_owned(), "Bob".to_owned()];
+        assert_eq!(
+            share_changes(&existing, "alice, Bob"),
+            (Vec::new(), Vec::new())
+        );
+        assert_eq!(
+            share_changes(&existing, "Bob, Carol, carol, "),
+            (vec!["Alice".to_owned()], vec!["Carol".to_owned()])
         );
     }
 

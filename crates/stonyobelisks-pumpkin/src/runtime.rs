@@ -16,6 +16,7 @@ use stonyobelisks_core::{
 use uuid::Uuid;
 
 use crate::monument;
+use crate::ui::BedrockManageFields;
 use crate::{
     ADMIN_PERM, ALL_STATIC_PERMS, BYPASS_BLACKLIST_PERM, BYPASS_COMBAT_PERM, BYPASS_COOLDOWN_PERM,
     BYPASS_COST_PERM, BYPASS_CROSS_DIMENSION_PERM, BYPASS_DIMENSION_PERM, BYPASS_LIMIT_PERM,
@@ -63,28 +64,39 @@ pub struct BedrockSession {
     pub kind: BedrockFormKind,
 }
 
+/// State of one Bedrock destination list.
+#[derive(Debug, Clone, Copy)]
+pub struct BedrockListView {
+    /// Physical source obelisk (if any).
+    pub source_obelisk: Option<Uuid>,
+    /// Optional Link Plate being linked.
+    pub linking_plate: Option<Uuid>,
+    /// Opened via Lodestar.
+    pub used_lodestar: bool,
+    /// Opened via Gilded Eye.
+    pub used_gilded_eye: bool,
+    /// Current page (0-based) of the paginated destination list.
+    pub page: usize,
+    /// Whether tapping a destination pins/unpins it instead of warping.
+    pub pin_mode: bool,
+}
+
 /// Variants of Bedrock forms we open.
 #[derive(Debug, Clone)]
 pub enum BedrockFormKind {
-    /// Main obelisk list + optional `[Manage This Obelisk]` button at the end.
+    /// Main obelisk list with optional navigation, pin, manage and hologram buttons.
     ObeliskList {
-        /// Physical source obelisk (if any).
-        source_obelisk: Option<Uuid>,
-        /// Optional Link Plate being linked.
-        linking_plate: Option<Uuid>,
-        /// Opened via Lodestar.
-        used_lodestar: bool,
-        /// Opened via Gilded Eye.
-        used_gilded_eye: bool,
+        /// What the list is showing, reused to reopen or page it.
+        view: BedrockListView,
         /// Destination IDs corresponding to button indices `0..targets.len()` on this page.
         targets: Vec<Uuid>,
-        /// Current page (0-based) of the paginated destination list.
-        page: usize,
         /// Whether a `Prev Page` button is shown after the targets.
         has_prev_button: bool,
         /// Whether a `Next Page` button is shown after the targets/prev button.
         has_next_button: bool,
-        /// Whether a final button opens the owner/manager editor form.
+        /// Whether a button toggles pin mode.
+        has_pin_button: bool,
+        /// Whether a button opens the owner/manager editor form.
         has_manage_button: bool,
         /// Whether a final button toggles the linking Link Plate's hologram.
         has_plate_hologram_button: bool,
@@ -93,10 +105,8 @@ pub enum BedrockFormKind {
     ManageObelisk {
         /// Obelisk being edited.
         obelisk_id: Uuid,
-        /// Whether the dropdown offered the `Public` option.
-        offered_public: bool,
-        /// Original visibility when the form opened (preserves `Public` if already set).
-        original_visibility_public: bool,
+        /// Which permission-dependent controls the form showed.
+        fields: BedrockManageFields,
     },
     /// Browsable recipe reference: category list, variant lists, and per-item detail pages.
     RecipeViewer {
