@@ -209,6 +209,9 @@ pub struct Runtime {
     pub plate_cooldowns: Mutex<HashMap<Uuid, i64>>,
     /// Per-player debounce timestamp (epoch ms) for Bound Pearl binding.
     pub bind_debounce_ms: Mutex<HashMap<Uuid, u128>>,
+    /// Per-player debounce timestamp (epoch ms) for travel-item use, so a
+    /// cancelled block click retried by the client as an air click is ignored.
+    pub use_debounce_ms: Mutex<HashMap<Uuid, u128>>,
     /// Active stand-still teleport warmups keyed by player UUID.
     pub warmups: Mutex<HashMap<Uuid, PendingWarmup>>,
 }
@@ -232,6 +235,7 @@ impl Runtime {
             combat_tags: Mutex::new(HashMap::new()),
             plate_cooldowns: Mutex::new(HashMap::new()),
             bind_debounce_ms: Mutex::new(HashMap::new()),
+            use_debounce_ms: Mutex::new(HashMap::new()),
             warmups: Mutex::new(HashMap::new()),
         })
     }
@@ -671,6 +675,9 @@ impl Runtime {
         }
         if let Ok(mut b) = self.bind_debounce_ms.lock() {
             b.remove(&player_uuid);
+        }
+        if let Ok(mut u) = self.use_debounce_ms.lock() {
+            u.remove(&player_uuid);
         }
         let sign_prompt = self
             .sign_prompts

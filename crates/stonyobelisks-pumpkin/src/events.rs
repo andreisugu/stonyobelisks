@@ -802,6 +802,30 @@ impl EventHandler<PlayerInteractEvent> for OnPlayerInteract {
 
         // 2. Travel items used in hand
         let Some(held_info) = held_id else { return };
+
+        // A cancelled block click can be retried by the client as an air
+        // click; swallow the duplicate so activators are not consumed twice.
+        let duplicate_use = self
+            .runtime
+            .use_debounce_ms
+            .lock()
+            .ok()
+            .is_some_and(|mut map| {
+                let now_ms = Runtime::now_millis();
+                if let Some(&prev) = map.get(&player_uuid)
+                    && now_ms.saturating_sub(prev) < 500
+                {
+                    return true;
+                }
+                map.insert(player_uuid, now_ms);
+                false
+            });
+        if duplicate_use {
+            ev.cancelled = true;
+            let _ = event.set(ev);
+            return;
+        }
+
         match held_info.kind {
             TravelItemKind::Lodestar => {
                 if !self.runtime.can_use(&ev.player, USE_LODESTAR_PERM).await {
