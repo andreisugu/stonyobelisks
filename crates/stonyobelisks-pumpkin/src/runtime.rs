@@ -76,8 +76,14 @@ pub enum BedrockFormKind {
         used_lodestar: bool,
         /// Opened via Gilded Eye.
         used_gilded_eye: bool,
-        /// Destination IDs corresponding to button indices `0..targets.len()`.
+        /// Destination IDs corresponding to button indices `0..targets.len()` on this page.
         targets: Vec<Uuid>,
+        /// Current page (0-based) of the paginated destination list.
+        page: usize,
+        /// Whether a `Prev Page` button is shown after the targets.
+        has_prev_button: bool,
+        /// Whether a `Next Page` button is shown after the targets/prev button.
+        has_next_button: bool,
         /// Whether a final button opens the owner/manager editor form.
         has_manage_button: bool,
         /// Whether a final button toggles the linking Link Plate's hologram.
@@ -92,8 +98,34 @@ pub enum BedrockFormKind {
         /// Original visibility when the form opened (preserves `Public` if already set).
         original_visibility_public: bool,
     },
-    /// Read-only SimpleForm displaying all 6 StonyObelisks recipe groups.
-    RecipeViewer,
+    /// Browsable recipe reference: category list, variant lists, and per-item detail pages.
+    RecipeViewer {
+        /// Which page of the recipe browser this form shows.
+        page: RecipePage,
+    },
+}
+
+/// Pages of the Bedrock recipe browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipePage {
+    /// The 6 category buttons.
+    Categories,
+    /// List of all 20 obelisk variants.
+    ObeliskVariants,
+    /// List of all 17 link plate variants.
+    PlateVariants,
+    /// Detail page for one obelisk variant (index into `ObeliskVariant::ALL`).
+    ObeliskDetail(usize),
+    /// Detail page for one link plate variant (index into `LinkPlateVariant::ALL`).
+    PlateDetail(usize),
+    /// Detail page for the Lodestar.
+    LodestarDetail,
+    /// Detail page for the Gilded Eye.
+    GildedEyeDetail,
+    /// Detail page for the Recall Shard.
+    RecallShardDetail,
+    /// Detail page for the Bound Pearl.
+    BoundPearlDetail,
 }
 
 /// Native Sign Editor prompt opened from the Java Chest GUI toolbar (Rename / Share).

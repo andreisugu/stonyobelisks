@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::items;
 use crate::monument;
 use crate::runtime::{
-    BedrockFormKind, BedrockSession, GuiSession, Runtime, SignPrompt, SignPromptAction,
+    BedrockFormKind, BedrockSession, GuiSession, RecipePage, Runtime, SignPrompt, SignPromptAction,
 };
 
 /// Number of Obelisk destination slots per Chest GUI page (3 rows of 9).
@@ -57,7 +57,7 @@ pub async fn open_recipes_menu(
     variant_idx: usize,
 ) {
     if player.as_bedrock().is_some() {
-        open_bedrock_recipes_form(runtime, player).await;
+        open_bedrock_recipes_page(runtime, player, RecipePage::Categories).await;
     } else {
         open_java_recipes_gui(runtime, player, page, variant_idx).await;
     }
@@ -323,55 +323,245 @@ pub async fn open_java_recipes_gui(
 }
 
 /// Opens a native Bedrock `SimpleForm` summarizing all 6 StonyObelisks recipe groups.
-async fn open_bedrock_recipes_form(runtime: &Arc<Runtime>, player: &Player) {
+/// Human-readable item name from a registry key
+/// (`minecraft:chiseled_stone_bricks` -> `Chiseled Stone Bricks`).
+fn pretty_item(id: &str) -> String {
+    let name = id.strip_prefix("minecraft:").unwrap_or(id);
+    name.split('_')
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Renders a 3x3 recipe grid as readable text rows (Bedrock forms have no item icons).
+fn recipe_grid_text(grid: &[Option<&str>; 9], yield_count: u8) -> String {
+    let row = |cells: &[Option<&str>]| -> String {
+        cells
+            .iter()
+            .map(|c| c.map(pretty_item).unwrap_or_else(|| "-".to_owned()))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    format!(
+        "Top:    {}\nMiddle: {}\nBottom: {}\nYields: {}",
+        row(&grid[0..3]),
+        row(&grid[3..6]),
+        row(&grid[6..9]),
+        yield_count
+    )
+}
+
+/// 3x3 grid for an obelisk variant (mirrors the Java recipe GUI).
+fn obelisk_grid(v: ObeliskVariant) -> [Option<&'static str>; 9] {
+    [
+        None,
+        Some(v.item_material()),
+        None,
+        Some(v.base_block()),
+        Some("minecraft:ender_pearl"),
+        Some(v.base_block()),
+        Some("minecraft:obsidian"),
+        Some("minecraft:lodestone"),
+        Some("minecraft:obsidian"),
+    ]
+}
+
+/// 3x3 grid for a link plate variant (mirrors the Java recipe GUI).
+fn plate_grid(v: LinkPlateVariant) -> [Option<&'static str>; 9] {
+    [
+        None,
+        Some("minecraft:ender_pearl"),
+        None,
+        Some("minecraft:redstone"),
+        Some(v.item_material()),
+        Some("minecraft:redstone"),
+        None,
+        None,
+        None,
+    ]
+}
+
+const LODESTAR_GRID: [Option<&str>; 9] = [
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:ender_eye"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:amethyst_shard"),
+    Some("minecraft:compass"),
+    Some("minecraft:amethyst_shard"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:obsidian"),
+    Some("minecraft:gold_ingot"),
+];
+
+const GILDED_EYE_GRID: [Option<&str>; 9] = [
+    Some("minecraft:lapis_lazuli"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:lapis_lazuli"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:ender_eye"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:lapis_lazuli"),
+    Some("minecraft:gold_ingot"),
+    Some("minecraft:lapis_lazuli"),
+];
+
+const RECALL_SHARD_GRID: [Option<&str>; 9] = [
+    None,
+    Some("minecraft:amethyst_shard"),
+    None,
+    Some("minecraft:amethyst_shard"),
+    Some("minecraft:ender_pearl"),
+    Some("minecraft:amethyst_shard"),
+    None,
+    Some("minecraft:amethyst_shard"),
+    None,
+];
+
+const BOUND_PEARL_GRID: [Option<&str>; 9] = [
+    None,
+    Some("minecraft:copper_ingot"),
+    None,
+    Some("minecraft:copper_ingot"),
+    Some("minecraft:ender_pearl"),
+    Some("minecraft:copper_ingot"),
+    None,
+    Some("minecraft:copper_ingot"),
+    None,
+];
+
+const BACK_TO_CATEGORIES: &str = "<< Back to Categories";
+const BACK_TO_VARIANTS: &str = "<< Back to Variants";
+
+/// Opens one page of the Bedrock recipe browser and registers its session.
+/// Every button navigates: categories -> variant lists -> per-item detail pages.
+async fn open_bedrock_recipes_page(runtime: &Arc<Runtime>, player: &Player, page: RecipePage) {
     let Some(bedrock) = player.as_bedrock() else {
         return;
     };
-    let form = SimpleFormBuilder::new(
-        TextComponent::text("StonyObelisks Recipes"),
-        TextComponent::text(
-            "Craft these in a Crafting Table (all variants show in the recipe book):",
-        ),
-    )
-    .button(
-        TextComponent::text(
-            "Obelisks (20 Variants)\nShaped: Chiseled Top / Bottom+Pearl+Bottom / Obsidian+Lodestone+Obsidian",
-        ),
-        None,
-    )
-    .button(
-        TextComponent::text(
-            "Link Plates (17 Variants)\nShaped: Pearl / Redstone+Pressure Plate+Redstone",
-        ),
-        None,
-    )
-    .button(
-        TextComponent::text(
-            "Lodestar (Reusable)\nShaped: 4x Gold, 2x Amethyst, Eye of Ender, Compass, Obsidian",
-        ),
-        None,
-    )
-    .button(
-        TextComponent::text("Gilded Eye\nShaped: 4x Gold, 4x Lapis Lazuli, Eye of Ender"),
-        None,
-    )
-    .button(
-        TextComponent::text("Recall Shard (x2)\nShaped: 4x Amethyst Shard + Ender Pearl"),
-        None,
-    )
-    .button(
-        TextComponent::text("Bound Pearl (x2)\nShaped: 4x Copper Ingot + Ender Pearl"),
-        None,
-    )
-    .build();
+    let player_uuid = Runtime::uuid_of(player);
 
-    let form_id = bedrock.open_form(form).await;
+    let (title, content, buttons): (String, String, Vec<String>) = match page {
+        RecipePage::Categories => (
+            "StonyObelisks Recipes".to_owned(),
+            "Pick a category to browse its recipes:".to_owned(),
+            vec![
+                "Obelisks (20 Variants)".to_owned(),
+                "Link Plates (17 Variants)".to_owned(),
+                "Lodestar (Reusable)".to_owned(),
+                "Gilded Eye".to_owned(),
+                "Recall Shard (x2)".to_owned(),
+                "Bound Pearl (x2)".to_owned(),
+            ],
+        ),
+        RecipePage::ObeliskVariants => {
+            let mut buttons: Vec<String> = ObeliskVariant::ALL
+                .iter()
+                .map(|v| {
+                    format!(
+                        "{}\nBase: {} | Cap: {}",
+                        v.display_name(),
+                        pretty_item(v.base_block()),
+                        pretty_item(v.top_block())
+                    )
+                })
+                .collect();
+            buttons.push(BACK_TO_CATEGORIES.to_owned());
+            (
+                "Obelisk Recipes (20 Variants)".to_owned(),
+                "Pick a variant to see its full recipe:".to_owned(),
+                buttons,
+            )
+        }
+        RecipePage::PlateVariants => {
+            let mut buttons: Vec<String> = LinkPlateVariant::ALL
+                .iter()
+                .map(|v| format!("{}\nPlate: {}", v.display_name(), pretty_item(v.block_id())))
+                .collect();
+            buttons.push(BACK_TO_CATEGORIES.to_owned());
+            (
+                "Link Plate Recipes (17 Variants)".to_owned(),
+                "Pick a variant to see its full recipe:".to_owned(),
+                buttons,
+            )
+        }
+        RecipePage::ObeliskDetail(idx) => {
+            let v = ObeliskVariant::ALL[idx % ObeliskVariant::ALL.len()];
+            let content = format!(
+                "Recipe (Crafting Table):\n{}\n\nBuild: place the Obelisk item on the ground.\nBase block: {}\nCap block (item icon): {}",
+                recipe_grid_text(&obelisk_grid(v), 1),
+                pretty_item(v.base_block()),
+                pretty_item(v.top_block())
+            );
+            (
+                v.display_name().to_owned(),
+                content,
+                vec![BACK_TO_VARIANTS.to_owned()],
+            )
+        }
+        RecipePage::PlateDetail(idx) => {
+            let v = LinkPlateVariant::ALL[idx % LinkPlateVariant::ALL.len()];
+            let content = format!(
+                "Recipe (Crafting Table):\n{}\n\nUse: place the Link Plate item on the ground, then link it to an Obelisk. Step on the plate to teleport.",
+                recipe_grid_text(&plate_grid(v), 1)
+            );
+            (
+                v.display_name().to_owned(),
+                content,
+                vec![BACK_TO_VARIANTS.to_owned()],
+            )
+        }
+        RecipePage::LodestarDetail => (
+            "Lodestar".to_owned(),
+            format!(
+                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu from anywhere. Reusable; has a cooldown.",
+                recipe_grid_text(&LODESTAR_GRID, 1)
+            ),
+            vec![BACK_TO_CATEGORIES.to_owned()],
+        ),
+        RecipePage::GildedEyeDetail => (
+            "Gilded Eye".to_owned(),
+            format!(
+                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to open the Obelisk menu; the eye is consumed on use.",
+                recipe_grid_text(&GILDED_EYE_GRID, 1)
+            ),
+            vec![BACK_TO_CATEGORIES.to_owned()],
+        ),
+        RecipePage::RecallShardDetail => (
+            "Recall Shard (x2)".to_owned(),
+            format!(
+                "Recipe (Crafting Table):\n{}\n\nUse: hold and right-click to return to your last Obelisk. Consumed on use.",
+                recipe_grid_text(&RECALL_SHARD_GRID, 2)
+            ),
+            vec![BACK_TO_CATEGORIES.to_owned()],
+        ),
+        RecipePage::BoundPearlDetail => (
+            "Bound Pearl (x2)".to_owned(),
+            format!(
+                "Recipe (Crafting Table):\n{}\n\nUse: right-click an Obelisk while holding to bind it, then right-click anywhere to teleport back. Consumed on use.",
+                recipe_grid_text(&BOUND_PEARL_GRID, 2)
+            ),
+            vec![BACK_TO_CATEGORIES.to_owned()],
+        ),
+    };
+
+    let mut form =
+        SimpleFormBuilder::new(TextComponent::text(&title), TextComponent::text(&content));
+    for label in &buttons {
+        form = form.button(TextComponent::text(label), None);
+    }
+    let form_id = bedrock.open_form(form.build()).await;
     if let Ok(mut forms) = runtime.bedrock_forms.lock() {
         forms.insert(
             form_id,
             BedrockSession {
-                player_uuid: Runtime::uuid_of(player),
-                kind: BedrockFormKind::RecipeViewer,
+                player_uuid,
+                kind: BedrockFormKind::RecipeViewer { page },
             },
         );
     }
@@ -395,6 +585,7 @@ pub async fn open_obelisk_menu(
             linking_plate,
             used_lodestar,
             used_gilded_eye,
+            page.saturating_sub(1),
         )
         .await;
     } else {
@@ -1394,6 +1585,9 @@ async fn open_sign_prompt(
 }
 
 /// Opens a native Bedrock `SimpleForm` listing visible Obelisks (+ optional Manage button).
+/// Destination buttons per Bedrock list page before Prev/Next navigation appears.
+const BEDROCK_LIST_PAGE_SIZE: usize = 8;
+
 async fn open_bedrock_obelisk_form(
     runtime: &Arc<Runtime>,
     player: &Player,
@@ -1401,6 +1595,7 @@ async fn open_bedrock_obelisk_form(
     linking_plate: Option<Uuid>,
     used_lodestar: bool,
     used_gilded_eye: bool,
+    page: usize,
 ) {
     let Some(bedrock) = player.as_bedrock() else {
         return;
@@ -1433,8 +1628,16 @@ async fn open_bedrock_obelisk_form(
         let Ok(svc) = runtime.service.lock() else {
             return;
         };
-        let visible =
+        let mut visible =
             svc.visible_obelisks_for(player_uuid, &player_name, is_manager, source_obelisk, false);
+        // Group dimensions together and sort names within them for scannable long lists.
+        visible.sort_by(|a, b| {
+            a.pos
+                .coord
+                .world
+                .cmp(&b.pos.coord.world)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         let src = source_obelisk.and_then(|id| svc.get_obelisk(id).cloned());
         let plate_obj = linking_plate.and_then(|id| svc.get_link_plate(id).cloned());
         let can_manage = src
@@ -1464,7 +1667,7 @@ async fn open_bedrock_obelisk_form(
         )
     };
 
-    let title = if linking_plate.is_some() {
+    let base_title = if linking_plate.is_some() {
         "Link Plate".to_owned()
     } else if let Some(ref src) = source_ws {
         format!("Obelisk: {}", src.name)
@@ -1479,11 +1682,29 @@ async fn open_bedrock_obelisk_form(
         "Select an Obelisk to teleport:".to_owned()
     };
 
+    // Paginate long lists so 30+ destinations stay navigable on a phone screen.
+    let total = visible.len();
+    let max_page = total.saturating_sub(1) / BEDROCK_LIST_PAGE_SIZE;
+    let page = page.min(max_page);
+    let start = page * BEDROCK_LIST_PAGE_SIZE;
+    let has_prev_button = page > 0;
+    let has_next_button = start + BEDROCK_LIST_PAGE_SIZE < total;
+    let title = if max_page > 0 {
+        format!("{} ({}/{})", base_title, page + 1, max_page + 1)
+    } else {
+        base_title
+    };
+
     let mut form =
         SimpleFormBuilder::new(TextComponent::text(&title), TextComponent::text(&subtitle));
 
-    let mut targets = Vec::with_capacity(visible.len());
-    for (ws, xp) in visible.iter().zip(xp_costs) {
+    let mut targets = Vec::with_capacity(BEDROCK_LIST_PAGE_SIZE);
+    for (ws, xp) in visible
+        .iter()
+        .zip(xp_costs.iter())
+        .skip(start)
+        .take(BEDROCK_LIST_PAGE_SIZE)
+    {
         let mut label = ws.name.clone();
         if show_coords {
             label.push_str(&format!(
@@ -1494,11 +1715,18 @@ async fn open_bedrock_obelisk_form(
                 ws.pos.coord.z
             ));
         }
-        if xp > 0 && linking_plate.is_none() {
+        if *xp > 0 && linking_plate.is_none() {
             label.push_str(&format!(" • {xp} XP"));
         }
         form = form.button(TextComponent::text(&label), None);
         targets.push(ws.id);
+    }
+
+    if has_prev_button {
+        form = form.button(TextComponent::text("<< Prev Page"), None);
+    }
+    if has_next_button {
+        form = form.button(TextComponent::text("Next Page >>"), None);
     }
 
     let has_manage_button = source_ws.is_some() && can_manage && linking_plate.is_none();
@@ -1530,6 +1758,9 @@ async fn open_bedrock_obelisk_form(
                     used_lodestar,
                     used_gilded_eye,
                     targets,
+                    page,
+                    has_prev_button,
+                    has_next_button,
                     has_manage_button,
                     has_plate_hologram_button,
                 },
@@ -1627,31 +1858,55 @@ async fn open_bedrock_manage_form(runtime: &Arc<Runtime>, player: &Player, obeli
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BedrockListAction {
     SelectTarget(usize),
+    PrevPage,
+    NextPage,
     OpenManage,
     TogglePlateHologram,
     Ignored,
 }
 
 /// Parses a Bedrock `ObeliskList` form response cleanly.
+///
+/// Button order on the form: page targets, then optional Prev, optional Next,
+/// optional Manage, optional plate hologram toggle.
 pub(crate) fn parse_bedrock_list_action(
     response_data: Option<String>,
     targets_len: usize,
+    has_prev_button: bool,
+    has_next_button: bool,
     has_manage_button: bool,
     has_plate_hologram_button: bool,
 ) -> BedrockListAction {
     let FormResponse::Simple(idx) = FormResponse::parse(response_data) else {
         return BedrockListAction::Ignored;
     };
-    let idx = idx as usize;
+    let mut idx = idx as usize;
     if idx < targets_len {
-        BedrockListAction::SelectTarget(idx)
-    } else if has_manage_button && idx == targets_len {
-        BedrockListAction::OpenManage
-    } else if has_plate_hologram_button && idx == targets_len {
-        BedrockListAction::TogglePlateHologram
-    } else {
-        BedrockListAction::Ignored
+        return BedrockListAction::SelectTarget(idx);
     }
+    idx -= targets_len;
+    if has_prev_button {
+        if idx == 0 {
+            return BedrockListAction::PrevPage;
+        }
+        idx -= 1;
+    }
+    if has_next_button {
+        if idx == 0 {
+            return BedrockListAction::NextPage;
+        }
+        idx -= 1;
+    }
+    if has_manage_button {
+        if idx == 0 {
+            return BedrockListAction::OpenManage;
+        }
+        idx -= 1;
+    }
+    if has_plate_hologram_button && idx == 0 {
+        return BedrockListAction::TogglePlateHologram;
+    }
+    BedrockListAction::Ignored
 }
 
 /// Parsed fields from a Bedrock `ManageObelisk` `CustomForm` submission.
@@ -1742,14 +1997,43 @@ pub async fn handle_bedrock_form_response(
             used_lodestar,
             used_gilded_eye,
             targets,
+            page,
+            has_prev_button,
+            has_next_button,
             has_manage_button,
             has_plate_hologram_button,
         } => match parse_bedrock_list_action(
             response_data,
             targets.len(),
+            has_prev_button,
+            has_next_button,
             has_manage_button,
             has_plate_hologram_button,
         ) {
+            BedrockListAction::PrevPage => {
+                open_bedrock_obelisk_form(
+                    runtime,
+                    player,
+                    source_obelisk,
+                    linking_plate,
+                    used_lodestar,
+                    used_gilded_eye,
+                    page.saturating_sub(1),
+                )
+                .await;
+            }
+            BedrockListAction::NextPage => {
+                open_bedrock_obelisk_form(
+                    runtime,
+                    player,
+                    source_obelisk,
+                    linking_plate,
+                    used_lodestar,
+                    used_gilded_eye,
+                    page + 1,
+                )
+                .await;
+            }
             BedrockListAction::SelectTarget(idx) => {
                 let target_id = targets[idx];
                 if let Some(plate_id) = linking_plate {
@@ -1991,8 +2275,49 @@ pub async fn handle_bedrock_form_response(
                 );
             }
         }
-        BedrockFormKind::RecipeViewer => {
-            let _ = FormResponse::parse(response_data);
+        BedrockFormKind::RecipeViewer { page } => {
+            let FormResponse::Simple(idx) = FormResponse::parse(response_data) else {
+                return;
+            };
+            let idx = idx as usize;
+            let next = match page {
+                RecipePage::Categories => match idx {
+                    0 => Some(RecipePage::ObeliskVariants),
+                    1 => Some(RecipePage::PlateVariants),
+                    2 => Some(RecipePage::LodestarDetail),
+                    3 => Some(RecipePage::GildedEyeDetail),
+                    4 => Some(RecipePage::RecallShardDetail),
+                    5 => Some(RecipePage::BoundPearlDetail),
+                    _ => None,
+                },
+                RecipePage::ObeliskVariants => {
+                    if idx < ObeliskVariant::ALL.len() {
+                        Some(RecipePage::ObeliskDetail(idx))
+                    } else if idx == ObeliskVariant::ALL.len() {
+                        Some(RecipePage::Categories)
+                    } else {
+                        None
+                    }
+                }
+                RecipePage::PlateVariants => {
+                    if idx < LinkPlateVariant::ALL.len() {
+                        Some(RecipePage::PlateDetail(idx))
+                    } else if idx == LinkPlateVariant::ALL.len() {
+                        Some(RecipePage::Categories)
+                    } else {
+                        None
+                    }
+                }
+                RecipePage::ObeliskDetail(_) => (idx == 0).then_some(RecipePage::ObeliskVariants),
+                RecipePage::PlateDetail(_) => (idx == 0).then_some(RecipePage::PlateVariants),
+                RecipePage::LodestarDetail
+                | RecipePage::GildedEyeDetail
+                | RecipePage::RecallShardDetail
+                | RecipePage::BoundPearlDetail => (idx == 0).then_some(RecipePage::Categories),
+            };
+            if let Some(next) = next {
+                open_bedrock_recipes_page(runtime, player, next).await;
+            }
         }
     }
 }
@@ -2183,30 +2508,84 @@ pub fn short_world_name(world: &str) -> &str {
 mod tests {
     use super::{
         BedrockListAction, BedrockManageInput, FormResponse, parse_bedrock_list_action,
-        parse_bedrock_manage_form,
+        parse_bedrock_manage_form, pretty_item, recipe_grid_text,
     };
     use stonyobelisks_core::Visibility;
 
     #[test]
-    fn bedrock_list_action_handles_targets_manage_and_plate_hologram() {
+    fn pretty_item_humanizes_registry_keys() {
         assert_eq!(
-            parse_bedrock_list_action(Some("1".to_owned()), 3, true, false),
+            pretty_item("minecraft:chiseled_stone_bricks"),
+            "Chiseled Stone Bricks"
+        );
+        assert_eq!(pretty_item("minecraft:ender_pearl"), "Ender Pearl");
+        assert_eq!(pretty_item("stone_bricks"), "Stone Bricks");
+        assert_eq!(pretty_item("minecraft:obsidian"), "Obsidian");
+    }
+
+    #[test]
+    fn recipe_grid_text_renders_rows_and_yield() {
+        let grid: [Option<&str>; 9] = [
+            None,
+            Some("minecraft:chiseled_stone_bricks"),
+            None,
+            Some("minecraft:stone_bricks"),
+            Some("minecraft:ender_pearl"),
+            Some("minecraft:stone_bricks"),
+            Some("minecraft:obsidian"),
+            Some("minecraft:lodestone"),
+            Some("minecraft:obsidian"),
+        ];
+        let text = recipe_grid_text(&grid, 1);
+        assert!(text.contains("Top:    - | Chiseled Stone Bricks | -"));
+        assert!(text.contains("Middle: Stone Bricks | Ender Pearl | Stone Bricks"));
+        assert!(text.contains("Bottom: Obsidian | Lodestone | Obsidian"));
+        assert!(text.contains("Yields: 1"));
+    }
+
+    #[test]
+    fn bedrock_list_action_handles_targets_nav_manage_and_plate_hologram() {
+        // targets=3, prev+next+manage all present: buttons are [t0,t1,t2,Prev,Next,Manage]
+        assert_eq!(
+            parse_bedrock_list_action(Some("1".to_owned()), 3, true, true, true, false),
             BedrockListAction::SelectTarget(1)
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("3".to_owned()), 3, true, false),
+            parse_bedrock_list_action(Some("3".to_owned()), 3, true, true, true, false),
+            BedrockListAction::PrevPage
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("4".to_owned()), 3, true, true, true, false),
+            BedrockListAction::NextPage
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("5".to_owned()), 3, true, true, true, false),
             BedrockListAction::OpenManage
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("3".to_owned()), 3, false, true),
+            parse_bedrock_list_action(Some("6".to_owned()), 3, true, true, true, false),
+            BedrockListAction::Ignored
+        );
+        // no prev on first page: [t0,t1,t2,Next,Manage]
+        assert_eq!(
+            parse_bedrock_list_action(Some("3".to_owned()), 3, false, true, true, false),
+            BedrockListAction::NextPage
+        );
+        assert_eq!(
+            parse_bedrock_list_action(Some("4".to_owned()), 3, false, true, true, false),
+            BedrockListAction::OpenManage
+        );
+        // plate hologram after manage: [t0,t1,t2,Manage,Hologram]
+        assert_eq!(
+            parse_bedrock_list_action(Some("4".to_owned()), 3, false, false, true, true),
             BedrockListAction::TogglePlateHologram
         );
         assert_eq!(
-            parse_bedrock_list_action(Some("4".to_owned()), 3, false, true),
+            parse_bedrock_list_action(Some("5".to_owned()), 3, false, false, true, true),
             BedrockListAction::Ignored
         );
         assert_eq!(
-            parse_bedrock_list_action(None, 3, true, false),
+            parse_bedrock_list_action(None, 3, true, true, true, false),
             BedrockListAction::Ignored
         );
     }
