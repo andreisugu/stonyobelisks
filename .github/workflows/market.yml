@@ -79,9 +79,9 @@ jobs:
 
       - name: Generate Market metadata
         id: metadata
-        # damienmillet/pumpkinmc-market-action v1 (pinned commit; env context is
+        # damienmillet/pumpkinmc-market-action v1.1.0 (pinned commit; env context is
         # not allowed in `uses`, so the SHA is literal here and below)
-        uses: damienmillet/pumpkinmc-market-action/actions/generate-market-metadata@f0ea52c8eeeb48ff99f51c7de698a56b5de20dcc
+        uses: damienmillet/pumpkinmc-market-action/actions/generate-market-metadata@0b01dcc9def544800faa0cb864083f31b8b132a7
         with:
           plugin-info-file: .github/plugin-info.json
           readme-file: docs/storefront/pumpkin.md
@@ -117,7 +117,7 @@ jobs:
           fi
 
       - name: Publish to Pumpkin Market
-        uses: damienmillet/pumpkinmc-market-action@f0ea52c8eeeb48ff99f51c7de698a56b5de20dcc
+        uses: damienmillet/pumpkinmc-market-action@0b01dcc9def544800faa0cb864083f31b8b132a7
         with:
           plugin-id: ${{ vars.PUMPKIN_MARKET_PLUGIN_ID }}
           version: ${{ steps.version.outputs.version }}
