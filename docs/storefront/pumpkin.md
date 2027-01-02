@@ -13,8 +13,9 @@
 
 ## Crafting Recipes
 
-![20 Obelisk Variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/obelisks-variants.gif)
-![17 Link Plate Variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/link-plates-variants.gif)
+| Obelisk recipes (20 variants) | Link Plate recipes (17 variants) |
+| --- | --- |
+| ![20 Obelisk Variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/obelisks-variants.gif) | ![17 Link Plate Variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/link-plates-variants.gif) |
 
 ![Lodestar, Gilded Eye, Recall Shard, and Bound Pearl](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/activators.png)
 
@@ -22,19 +23,23 @@
 
 ![An Obelisk monument beside a player build](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-in-build.png)
 
-![Destination GUI with warp tooltip](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/warp-screen.png)
-
 ![Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-1.png)
 
 ![More Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-2.png)
 
 ![Link Plate variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/link-plates-1.png)
 
-![Recipe viewer: Obelisks](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-obelisks.png)
+| Warp screen | Recipe viewer |
+| --- | --- |
+| ![Destination GUI with warp tooltip](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/warp-screen.png) | ![Recipe viewer: Obelisks](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-obelisks.png) |
 
-![Recipe viewer: Lodestar](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-lodestar.png)
+| Recipe viewer | Recipe viewer |
+| --- | --- |
+| ![Recipe viewer: Lodestar](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-lodestar.png) | ![Recipe viewer: Gilded Eye](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-gilded-eye.png) |
 
-![Recipe viewer: Bound Pearl](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-bound-pearl.png)
+| Recipe viewer | Recipe viewer |
+| --- | --- |
+| ![Recipe viewer: Recall Shard](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-recall-shard.png) | ![Recipe viewer: Bound Pearl](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-bound-pearl.png) |
 
 ## How It Works
 
