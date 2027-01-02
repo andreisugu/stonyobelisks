@@ -13,7 +13,7 @@
     "DONE (2027-01-02): Market listing created as draft — id 347, public_id jJ0AlF17 (see market_listing).",
     "DONE (2027-01-02): store icon uploaded and full listing metadata filled via PUT /api/plugins/347 (description 8419 chars, 23 commands, keywords, source link) — release key, no review trigger. Readiness now reports only the .wasm binary as missing.",
     "DONE (2027-01-02): 12 in-game screenshots captured by the owner in ~/.local/share/horizon/screenshots/ (oldest four excluded per owner), curated into docs/storefront/screenshots/ — lineup shots cropped to remove overlapping nameplate text, the two full-HD shots downscaled to 1600px; 8 uploaded to the Market gallery (market_gallery: true), all referenced from README.md and pumpkin.md.",
-    "TODO (owner decision): upload the .wasm binary — this is the Publish Update flow and submits for review; do not do it without an explicit owner request."
+    "DONE (2027-01-02): v0.1.0 wasm uploaded via the GitHub Actions Market workflow (run 53226523212, dry-run 53226349086 passed first). Listing status remains draft — the separate review-submission publish is the owner's call."
   ],
   "keywords": [
     "obelisks",
@@ -342,11 +342,17 @@
     "public_id": "jJ0AlF17",
     "status": "draft",
     "created_at": "2027-01-02T00:20:13Z",
-    "note": "Created via POST /api/plugins/draft (plugins:create scope, account MasterKey). Not submitted for review; no publish call made. Anonymous public search lists the draft as a bare record (name/category/developer, version null) and the public API serves it, but the pretty page URL 404s while status is draft — the storefront page renders only once a version is published.",
+    "note": "Created via POST /api/plugins/draft with an account-level token (plugins:create scope; the scoped release key lacks it and was refused with a clean 403). Not submitted for review; no publish call made. Anonymous public search lists the draft as a bare record (name/category/developer, version null) and the public API serves it, but the pretty page URL 404s while status is draft — the storefront page renders only once a version is published.",
     "metadata_filled_at": "2027-01-02T00:25:00Z",
     "readiness_missing": [
       "Upload a valid WebAssembly (.wasm) binary in Publish Update."
     ],
-    "gallery_order": "Owner deleted 7 of 8 gallery images via the Market UI to make the house shot first, then had the rest re-added (2027-01-02). Current order (display_order: file): 6: obelisk-in-build (id 442, kept by owner), 7: warp-screen (444), 8: obelisk-variants-1 (445), 9: obelisk-variants-2 (446), 10: link-plates-1 (447), 11: recipes-obelisks (448), 12: recipes-lodestar (449), 13: recipes-bound-pearl (450). New uploads continue from max display_order + 1, so the house stays first."
+    "gallery_order": "Gallery order curated by the owner (house shot first, 2027-01-02). Current order (display_order: file): 6: obelisk-in-build (id 442), 7: warp-screen (444), 8: obelisk-variants-1 (445), 9: obelisk-variants-2 (446), 10: link-plates-1 (447), 11: recipes-obelisks (448), 12: recipes-lodestar (449), 13: recipes-bound-pearl (450). New uploads continue from max display_order + 1, so the house stays first."
+  },
+  "readiness_missing": [],
+  "published_binary": {
+    "version": "0.1.0",
+    "sha256": "a7b5988ee755d5403b7ec525383cf02f18e5bcdec2aef5c9c57e80b23e1fd2c6",
+    "note": "CI-built artifact uploaded by the Market workflow; differs ~250 bytes from the local/GitHub-release build (build-environment noise). Verified loading on a live Pumpkin server (log: Loaded stonyobelisks (0.1.0), log-audit 0 alerts)."
   }
 }

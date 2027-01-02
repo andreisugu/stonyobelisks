@@ -1,6 +1,6 @@
 {
   "name": "StonyObelisks",
-  "description": "Craftable survival fast travel for PumpkinMC: 20 themed Obelisk monuments, 17 Link Plate variants, and 4 travel items — with a steal-proof Java Chest GUI, native Bedrock Forms, and full permission integration. No resource pack or dependency plugin required.",
+  "description": "Craftable survival fast travel for PumpkinMC: 20 themed Obelisk monuments, 17 Link Plate variants, and 4 travel items — with an item-safe Java Chest GUI, command-driven Bedrock Forms (see known limitations), and full permission integration. No resource pack or dependency plugin required.",
   "commands": [
     {
       "name": "obelisks",

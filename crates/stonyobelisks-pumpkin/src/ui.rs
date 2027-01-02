@@ -1,4 +1,4 @@
-//! Dual native UI: steal-proof Chest GUI (+ private chat prompts) for Java, native Forms for Bedrock.
+//! Dual native UI: item-safe Chest GUI (+ private chat prompts) for Java, command-driven Forms for Bedrock.
 
 use std::sync::Arc;
 

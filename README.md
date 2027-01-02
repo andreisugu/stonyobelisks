@@ -6,7 +6,7 @@
 
 **Clean-room craftable Obelisk monuments, Lodestar/Gilded Eye/Recall Shard/Bound Pearl, and Link Plates for [PumpkinMC](https://pumpkinmc.org/).**
 
-Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependencies, zero network access, zero resource pack requirement, instant same-dimension warps, steal-proof Chest GUIs for Java Edition, native Forms for Bedrock Edition, floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
+Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or external runtime services, zero network access, no resource pack requirement, instant same-dimension warps, item-safe Chest GUIs for Java Edition, command-driven native Forms on Bedrock (see Known limitations), floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
 
 ## Crafting Recipes
 
@@ -70,8 +70,8 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
   - **Link Plate (17 variants)** — all 17 real vanilla pressure plates (stone, blackstone, iron, gold, oak, spruce, birch, jungle, acacia, dark oak, mangrove, cherry, pale oak, poplar, bamboo, crimson, warped) with a floating `TextDisplay` hologram (`→ <Obelisk>` or `Unlinked`). Sneak + right-click to link to any Obelisk; step on it to warp automatically.
 - **Toggleable Floating Holograms:** Toggle Obelisk and Link Plate holograms globally (`general.display_nameplates` / `general.display_link_plate_nameplates` in `config.toml`), per-monument/per-plate in the Chest GUI (`glow_ink_sac` / `ink_sac` in slot `34`), in the Bedrock `CustomForm`, or via `/so hologram "<name>" <on|off>`.
 - **Dual Native UI:**
-  - **Java Edition:** Paginated steal-proof 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle), plus `/so recipes` interactive 3×3 recipe viewer.
-  - **Bedrock Edition:** Native `SimpleForm` destination picker (same pin/`reorder` order as Java, distance and XP cost, a **Pin / Unpin** mode, Link Plate hologram toggle), `CustomForm` Obelisk editor (permission-aware, with custom GUI icon and icon reset), `SimpleForm` recipe viewer, and automatic crafting component reconciliation.
+  - **Java Edition:** Paginated item-safe 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle), plus `/so recipes` interactive 3×3 recipe viewer.
+  - **Bedrock Edition:** Command-driven native Forms — `/so menu` destination picker (same pin/`reorder` order as Java, distance and XP cost, a **Pin / Unpin** mode) and `/so recipes` recipe viewer. Physical block interactions (Obelisk taps, the manage form, Link Plate sneak-linking, Bound Pearl binding) do not reach plugins on Bedrock in this Pumpkin version — see Known limitations.
 - **One-Time Recipe Discovery:** Picking up core crafting ingredients (`lodestone`, `amethyst_shard`, `ender_eye`, `ender_pearl`, `obsidian`) triggers a one-time chime and message pointing players to `/so recipes`, and all shaped recipes enable `show_notification(true)` in the recipe book.
 - **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels).
 
@@ -144,7 +144,7 @@ With **StonyPerms** (or Pumpkin's built-in permissions), all **28** static nodes
 
 By default, survival players travel via physical Obelisks, Lodestars, Gilded Eyes, Recall Shards, Bound Pearls, and Link Plates rather than `/so warp` / `/so menu`, and cycle owned Obelisks between `Discoverable` and `Private`. Grant `stonyobelisks:command.warp`, `stonyobelisks:command.menu`, or `stonyobelisks:visibility.public` to relax those defaults. Deny a specific `stonyobelisks:use.*` node to remove just that item/block from a role while keeping the rest.
 
-### Role tiers (sellable rank benefits)
+### Role tiers (rank benefits)
 
 Numeric benefits — warp cooldown, warmup, XP cost multiplier, Lodestar cooldown, placement/share caps, and minimum spacing — can be overridden per role via `[tiers.<name>]` in `config.toml`. Each tier is unlocked by its permission node (`stonyobelisks:tier.<name>` by default, denied unless granted), and all matching tiers apply in ascending `priority` order: higher priority wins per field, and unset fields inherit the global values.
 
@@ -167,6 +167,8 @@ Grant `stonyobelisks:tier.vip` to a StonyPerms group or rank to activate it. Tie
 
 ## Known limitations
 
+- **Bedrock client joins (upstream):** real Bedrock clients currently cannot join Pumpkin servers (upstream Pumpkin issue #3738 — NetherNet signaling requires TLS). Bedrock behavior is verified with a protocol-level bot and form renders.
+- **Bedrock block interactions (upstream):** in this Pumpkin version, block interactions do not reach plugins on Bedrock — physical Obelisk taps, the manage form, Link Plate sneak-linking, and Bound Pearl binding are unavailable. What works on Bedrock: `/so menu`, `/so recipes`, the travel items' air-use, and pre-linked Link Plates (step-on warps work).
 - **Bedrock argument suggestions:** Bedrock clients complete `/so` subcommands, but obelisk-name arguments (e.g. `/so warp <name>`) get no name completions — Pumpkin's plugin API cannot supply per-player suggestion lists to Bedrock's available-commands packet. Bedrock players use the native Forms (`/so menu`) or type names directly.
 
 ## Building & Testing
