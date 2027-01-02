@@ -12,7 +12,8 @@ Rules for the content:
   server owners — not a raw commit log.
 - No AI/tool attribution, no internal ticket IDs (repo hard rule).
 - Always refresh the wasm SHA-256 in the Checksums section
-  (`sha256sum target/wasm32-wasip3/release/stonyobelisks_pumpkin.wasm`).
+  (`sha256sum target/wasm32-wasip3/release/stonyobelisks_pumpkin.wasm`) and name
+  the versioned release asset (`stonyobelisks_pumpkin-<version>.wasm`) in it.
 
 ---
 
@@ -37,9 +38,11 @@ Optional intro paragraph: context, platform versions tested
 
 ## Install
 
-Drop `stonyobelisks_pumpkin.wasm` into your Pumpkin server's `plugins/` folder
-and restart. `config.toml` generates on first boot; `/so reload` applies
-changes live. Upgrading from vA.B.C: notes on data/config migration if any.
+Drop `stonyobelisks_pumpkin-<version>.wasm` into your Pumpkin server's
+`plugins/` folder and restart (delete the previous version's file first —
+Pumpkin loads every file in `plugins/`; the installed filename itself is free).
+`config.toml` generates on first boot; `/so reload` applies changes live.
+Upgrading from vA.B.C: notes on data/config migration if any.
 
 ## Known limitations
 
@@ -48,7 +51,7 @@ changes live. Upgrading from vA.B.C: notes on data/config migration if any.
 
 ## Checksums
 
-SHA-256 (`stonyobelisks_pumpkin.wasm`):
+SHA-256 (`stonyobelisks_pumpkin-<version>.wasm`):
 
 ```
 <fill in>

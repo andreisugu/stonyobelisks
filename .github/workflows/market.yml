@@ -66,6 +66,9 @@ jobs:
       - name: Verify the WASM artifact exists
         run: test -f "$WASM_PATH"
 
+      - name: Stage the versioned wasm artifact
+        run: cp "$WASM_PATH" "target/wasm32-wasip3/release/stonyobelisks_pumpkin-${{ steps.version.outputs.version }}.wasm"
+
       - name: Generate Market metadata
         id: metadata
         # damienmillet/pumpkinmc-market-action v1 (pinned commit; env context is
@@ -109,7 +112,7 @@ jobs:
         with:
           plugin-id: ${{ vars.PUMPKIN_MARKET_PLUGIN_ID }}
           version: ${{ steps.version.outputs.version }}
-          wasm-file: ${{ env.WASM_PATH }}
+          wasm-file: target/wasm32-wasip3/release/stonyobelisks_pumpkin-${{ steps.version.outputs.version }}.wasm
           track: ${{ inputs.track }}
           release-notes-file: ${{ runner.temp }}/release-notes.md
           metadata-file: ${{ steps.metadata.outputs.metadata-file }}

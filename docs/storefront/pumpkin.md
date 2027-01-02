@@ -27,7 +27,7 @@
 
 ## Quick Start
 
-1. Requires **PumpkinMC `0.3.1+26.4.1-26.70` or newer** (Plugin API `0.2.0`, `wasm32-wasip3`). Download `stonyobelisks_pumpkin.wasm` from the **Download / Versions** tab and place it in your server's `plugins/` folder.
+1. Requires **PumpkinMC `0.3.1+26.4.1-26.70` or newer** (Plugin API `0.2.0`, `wasm32-wasip3`). Download `stonyobelisks_pumpkin-<version>.wasm` from the **Download / Versions** tab and place it in your server's `plugins/` folder. When upgrading, delete the previous version's file first — Pumpkin loads every file in `plugins/` (the installed filename itself is free; the plugin identifies itself from its component metadata).
 2. *(Recommended for headless servers)* Pre-approve its two sandboxed data-folder permissions in `pumpkin.toml`:
 
 ```toml

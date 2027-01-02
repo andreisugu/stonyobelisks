@@ -13,7 +13,8 @@
 #   5. assert the derived version matches the tag (scripts/git-version.sh --tag)
 #   6. push the tag (CI validates it, including the notes bar)
 #   7. build the release wasm and create the GitHub release with the same
-#      notes and the wasm attached
+#      notes and the versioned wasm attached
+#      (stonyobelisks_pumpkin-<version>.wasm)
 #
 # The tag annotation is the canonical release notes: the GitHub release and the
 # Pumpkin Market publish workflow (.github/workflows/market.yml) both read it.
@@ -64,12 +65,18 @@ fi
 
 VERSION=${TAG#v}
 WASM=target/wasm32-wasip3/release/stonyobelisks_pumpkin.wasm
+# Release assets carry the version; the build output keeps cargo's plain name.
+# The installed filename is free (the plugin names itself from its component
+# metadata), but upgraders must delete the previous file: Pumpkin loads every
+# file in plugins/.
+VERSIONED_WASM="target/wasm32-wasip3/release/stonyobelisks_pumpkin-${VERSION}.wasm"
 
 if (( DRY_RUN )); then
     printf 'dry-run: would tag %s at %s with notes from %s\n' \
         "$TAG" "$(git rev-parse --short HEAD)" "$NOTES"
     printf 'dry-run: would assert the derived version, push the tag, build %s,\n' "$WASM"
     printf 'dry-run: and create the GitHub release "StonyObelisks %s" with the same notes\n' "$VERSION"
+    printf 'dry-run: and the versioned asset %s\n' "$VERSIONED_WASM"
     exit 0
 fi
 
@@ -82,8 +89,9 @@ git push origin "$TAG"
 
 cargo build --release --target wasm32-wasip3 -p stonyobelisks-pumpkin --locked
 test -f "$WASM" || fail "expected wasm artifact missing: $WASM"
+cp "$WASM" "$VERSIONED_WASM"
 
-gh release create "$TAG" "$WASM" \
+gh release create "$TAG" "$VERSIONED_WASM" \
     --title "StonyObelisks $VERSION" \
     --notes-file "$NOTES"
 

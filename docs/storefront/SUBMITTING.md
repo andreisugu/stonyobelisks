@@ -22,7 +22,7 @@ explicit owner decision, the binary upload that submits for review.
 | Icon | `docs/storefront/icon.png` | Uploaded as `icon-file` on publish |
 | Recipe graphics | `docs/storefront/recipes/` | Referenced from the listing copy via raw.githubusercontent URLs |
 | Publish workflow | `.github/workflows/market.yml` | Manual dispatch only, `dry-run` defaults to true, pinned action SHA |
-| Release artifact | GitHub release `v0.1.0` | `stonyobelisks_pumpkin.wasm`, version derived from the git tag |
+| Release artifact | GitHub release `v0.1.0` | `stonyobelisks_pumpkin-0.1.0.wasm` (versioned asset name), version derived from the git tag |
 
 The publish workflow uses `damienmillet/pumpkinmc-market-action` (pinned to the
 `v1` commit) and its `generate-market-metadata` companion. It asserts the tag

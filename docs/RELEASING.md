@@ -19,7 +19,12 @@ The script refuses to cut a release unless:
 
 It then tags HEAD with the notes as the annotation, asserts the derived version
 matches the tag, pushes the tag (CI re-validates everything), builds the release
-wasm, and creates the GitHub release with the same notes and the wasm attached.
+wasm, and creates the GitHub release with the same notes and the wasm attached
+as `stonyobelisks_pumpkin-<version>.wasm` (the build output keeps cargo's plain
+name). The installed filename is free — the plugin names itself from its
+component metadata — but upgraders must delete the previous version's file
+because Pumpkin loads every file in `plugins/`; the notes template's Install
+section says so.
 `--dry-run` prints the plan without side effects.
 
 Prerequisites on the machine cutting the release: cargo with the `wasm32-wasip3`
