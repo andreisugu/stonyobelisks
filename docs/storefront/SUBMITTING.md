@@ -1,8 +1,17 @@
 # Pumpkin Market submission guide
 
-Status: **prepared, not submitted.** Everything the Market API needs from this
-repository is in place; the remaining steps happen on the Market website and in
-repo settings, and the final publish is a manual workflow dispatch.
+Status: **listing created as a draft, not submitted for review.** The Market
+listing exists (id `347`, public_id `jJ0AlF17`, status `draft`, created
+2027-01-02 via `POST /api/plugins/draft`). No publish call has been made;
+the API reports `canPublish: false` with two missing requirements: the store
+icon and the .wasm binary. Note: anonymous public search lists a draft as a bare
+record (name/category/developer, `version: null`) and the public API serves it,
+but the pretty page URL 404s while status is draft — the storefront page
+renders only once a version is published.
+
+Everything the Market API needs from this repository is in place; the
+remaining steps are metadata/media fills (no review trigger) and, only on an
+explicit owner decision, the binary upload that submits for review.
 
 ## What is already prepared
 
@@ -20,17 +29,19 @@ The publish workflow uses `damienmillet/pumpkinmc-market-action` (pinned to the
 matches the derived version (`scripts/git-version.sh --tag`), builds the WASM,
 generates listing metadata, and uploads version + metadata + icon + screenshots.
 
-## Remaining steps (require the Market account)
+## Remaining steps
 
-1. **Create the listing** on [market.pumpkinmc.org](https://market.pumpkinmc.org).
-   The API publishes to an existing listing; it cannot create one.
-2. **Generate an API token** in the account settings with scopes:
-   - `plugins:update` (listing metadata)
-   - `plugins:versions:upload` (publish releases)
-   - `plugins:media:upload` (icon and screenshots)
-3. **Configure the repository**:
-   - Secret `PUMPKIN_MARKET_TOKEN` = the token from step 2.
-   - Variable `PUMPKIN_MARKET_PLUGIN_ID` = the listing's numeric/public ID.
+1. ~~**Create the listing**~~ — DONE 2027-01-02: draft id `347`, public_id
+   `jJ0AlF17`, via `POST /api/plugins/draft` (required the account MasterKey;
+   the release key lacks `plugins:create` and was refused with a clean 403).
+2. **GitHub Actions secret** (only needed for the workflow path): add secret
+   `PUMPKIN_MARKET_TOKEN` = the release key from
+   `~/.config/chaonius/pumpkin-market-release.token` (scopes: `plugins:read`,
+   `plugins:download`, `plugins:update`, `plugins:versions:upload`,
+   `plugins:media:upload`, `plugins:publish`). Local API work reads the token
+   files directly and needs no repo secret.
+3. **Configure the repository variable**: `PUMPKIN_MARKET_PLUGIN_ID` = `347`
+   (the action also accepts the public_id `jJ0AlF17`).
 4. **Capture showcase screenshots** into `docs/storefront/screenshots/`
    (PNG/JPG/WebP). This is the one content gap: the directory does not exist
    yet. Suggested shots: the 4-row Chest GUI destination list, the Bedrock
