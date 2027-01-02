@@ -71,8 +71,8 @@ jobs:
       - name: Build wasm32-wasip3 release component
         run: cargo build --release --target "$WASM_TARGET" -p stonyobelisks-pumpkin --locked
 
-      - name: Verify the WASM artifact exists
-        run: test -f "$WASM_PATH"
+      - name: Verify WASM artifact and enforce 5 MiB Market ceiling
+        run: ./scripts/check-wasm-size.sh "$WASM_PATH"
 
       - name: Stage the versioned wasm artifact
         run: cp "$WASM_PATH" "target/wasm32-wasip3/release/stonyobelisks_pumpkin-${{ steps.version.outputs.version }}.wasm"

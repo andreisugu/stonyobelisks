@@ -59,6 +59,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build wasm32-wasip3 release component
         run: cargo build --release --target "$WASM_TARGET" -p stonyobelisks-pumpkin --locked
+      - name: Enforce Pumpkin Market 5 MiB WASM ceiling
+        run: ./scripts/check-wasm-size.sh
 
   shell:
     name: Shell scripts
