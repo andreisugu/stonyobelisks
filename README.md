@@ -55,7 +55,7 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or
 ## Features
 
 - **20 Craftable Themed Obelisk Variants:** Stone Brick, Mossy Ruins, Deepslate, Tuff, Copper, Oxidized Copper, Sandstone, Red Sandstone, Resin, Ocean, Mud Brick, Frost, Calcite, Cinnabar, Sulfur, Quartz, Blackstone, Nether Brick, Soulshale, and End — each forms a 2-block-tall full-block monument with a unique chiseled/pillar top item icon and an optional floating `TextDisplay` nameplate.
-- **Placement-Side Arrival:** Placing an Obelisk records your look direction; warping to it lands you on the opposite side — the side you stood on when placing it — facing the Obelisk.
+- **Placement-Side Arrival:** Placing an Obelisk records your look direction; warping to it lands you on the side you stood on when placing it, facing the Obelisk.
 - **Anvil Renaming & Pedestal Icons:** Rename an Obelisk item in an Anvil before placing to name it immediately, and place it atop any decorative block to automatically use that block as its GUI icon.
 - **Discovery, Visibility & Private Sharing:**
   - `Discoverable` (default) — players must visit and interact with an Obelisk once before it appears in their list.
