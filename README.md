@@ -6,7 +6,7 @@
 
 **Clean-room craftable Obelisk monuments, Lodestar/Gilded Eye/Recall Shard/Bound Pearl, and Link Plates for [PumpkinMC](https://pumpkinmc.org/).**
 
-Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or external runtime services, zero network access, no resource pack requirement, instant same-dimension warps (no loading screen) and configurable cross-dimension travel, item-safe Chest GUIs for Java Edition, command-driven native Forms on Bedrock (see Known limitations), floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
+Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or external runtime services, zero network access, no resource pack requirement, instant same-dimension warps (no loading screen) and configurable cross-dimension travel, item-safe Chest GUIs for Java Edition, command-driven native Forms on Bedrock (see Known limitations), floating `TextDisplay` nameplates, and StonyPerms / Pumpkin permission integration.
 
 ## Crafting Recipes
 
@@ -73,7 +73,7 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or
   - **Java Edition:** Paginated item-safe 4-row Chest GUI (left-click to warp, right-click to pin, drag any inventory item onto a slot/icon button to customize the icon, bottom toolbar for visibility, protection, native Sign Editor rename/sharing, and hologram toggle), plus `/so recipes` interactive 3×3 recipe viewer.
   - **Bedrock Edition:** Command-driven native Forms — `/so menu` destination picker (same pin/`reorder` order as Java, distance and XP cost, a **Pin / Unpin** mode) and `/so recipes` recipe viewer. Physical block interactions (Obelisk taps, the manage form, Link Plate sneak-linking, Bound Pearl binding) do not reach plugins on Bedrock in this Pumpkin version — see Known limitations.
 - **One-Time Recipe Discovery:** Picking up core crafting ingredients (`lodestone`, `amethyst_shard`, `ender_eye`, `ender_pearl`, `obsidian`) triggers a one-time chime and message pointing players to `/so recipes`, and all shaped recipes enable `show_notification(true)` in the recipe book.
-- **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels).
+- **Cross-Dimension Travel & Survival Balance:** Configurable distance-scaled and cross-dimension XP costs, cooldowns, stand-still warmup (cancelled on move/damage), combat-tag checks, nearby hostile mob checks, per-player & server placement caps, minimum spacing, dimension blacklists, and **ridden vehicle teleportation** (horses, boats, camels — same-dimension only; mounts stay behind on cross-dimension warps).
 
 ## Commands (`/obelisks`, `/so`, `/obelisk`, `/stonyobelisks`)
 
