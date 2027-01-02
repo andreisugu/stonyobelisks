@@ -184,3 +184,5 @@ cargo build --release --target wasm32-wasip3 -p stonyobelisks-pumpkin
 ## License
 
 Clean-room original implementation licensed under **Apache-2.0**. See [LICENSE](LICENSE).
+
+*Unofficial Apache-2.0 plugin; not affiliated with PumpkinMC or Mojang.*
