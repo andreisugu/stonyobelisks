@@ -3,6 +3,9 @@ name: Pumpkin Market
 # Manual dispatch only: nothing publishes to the Market unless someone
 # explicitly runs this workflow with dry-run disabled and the repository
 # secret/variable configured (see docs/storefront/SUBMITTING.md).
+# Screenshot upload is opt-in (upload-screenshots): the gallery API is
+# add-only and the gallery is curated manually, so the default run must
+# not re-upload docs/storefront/screenshots/*.
 
 on:
   workflow_dispatch:
@@ -21,6 +24,11 @@ on:
         description: "Validate inputs and resolve the listing without any Market write"
         required: true
         default: true
+        type: boolean
+      upload-screenshots:
+        description: "Also upload docs/storefront/screenshots/* to the gallery (add-only API — the gallery is normally curated manually, leave off)"
+        required: true
+        default: false
         type: boolean
 
 permissions:
@@ -89,6 +97,7 @@ jobs:
           test -s "${{ runner.temp }}/release-notes.md"
 
       - name: Detect listing screenshots
+        if: inputs.upload-screenshots
         id: media
         run: |
           FILES=""

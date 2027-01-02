@@ -53,7 +53,10 @@ generates listing metadata, and uploads version + metadata + icon + screenshots.
    (Actions tab) with the tag (e.g. `v0.1.0`) and `dry-run = true`. It
    validates inputs and resolves the listing without any write.
 6. **Publish**: dispatch again with `dry-run = false`. Uploads are idempotent —
-   re-running with the same version skips the upload.
+   re-running with the same version skips the upload. Leave
+   `upload-screenshots` off unless you deliberately want to add
+   `docs/storefront/screenshots/*` to the gallery (add-only API; the gallery
+   is curated manually).
 
 Until steps 1–3 are done, workflow runs skip with a warning (`warn: true`)
 instead of failing.
