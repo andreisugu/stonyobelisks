@@ -6,7 +6,7 @@
 
 **Clean-room craftable Obelisk monuments, Lodestar/Gilded Eye/Recall Shard/Bound Pearl, and Link Plates for [PumpkinMC](https://pumpkinmc.org/).**
 
-Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or external runtime services, zero network access, no resource pack requirement, instant same-dimension warps, item-safe Chest GUIs for Java Edition, command-driven native Forms on Bedrock (see Known limitations), floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
+Built as a pure-Rust `wasm32-wasip3` WASM component with no dependency plugin or external runtime services, zero network access, no resource pack requirement, instant same-dimension warps (no loading screen) and configurable cross-dimension travel, item-safe Chest GUIs for Java Edition, command-driven native Forms on Bedrock (see Known limitations), floating `TextDisplay` nameplates, and seamless StonyPerms / Pumpkin permission integration.
 
 ## Crafting Recipes
 

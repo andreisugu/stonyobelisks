@@ -1,4 +1,4 @@
-**StonyObelisks** brings survival-friendly, craftable fast travel to **[PumpkinMC](https://pumpkinmc.org/)**. Carve solid 2-block full-block Obelisk monuments, rename them in an Anvil or Sign Editor, step onto Link Plates, and hop across your world with **no resource pack**, **no dependency plugin**, and **instant same-dimension warps** (no loading screen).
+**StonyObelisks** brings survival-friendly, craftable fast travel to **[PumpkinMC](https://pumpkinmc.org/)**. Carve solid 2-block full-block Obelisk monuments, rename them in an Anvil or Sign Editor, step onto Link Plates, and travel anywhere with **no resource pack** and **no dependency plugin** — same-dimension warps are instant (no loading screen), and cross-dimension warps are supported with a configurable XP cost.
 
 ## Highlights
 
