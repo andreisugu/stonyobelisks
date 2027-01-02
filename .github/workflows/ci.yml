@@ -34,6 +34,9 @@ jobs:
       - name: Verify tag matches derived version
         if: github.ref_type == 'tag'
         run: ./scripts/git-version.sh --tag "$GITHUB_REF_NAME"
+      - name: Validate release notes annotation
+        if: github.ref_type == 'tag'
+        run: ./scripts/check-release-notes.sh "$GITHUB_REF_NAME"
 
   lint-and-test:
     name: Format, clippy, unit tests & WASM build
