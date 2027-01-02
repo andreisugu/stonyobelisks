@@ -9,8 +9,8 @@
   "license": "Apache-2.0",
   "source_link": "https://github.com/andreisugu/stonyobelisks",
   "pre_publish_checklist": [
-    "Tag a clean release semver (e.g. v0.1.0) so Cargo/WASM version matches the Market release tag.",
-    "Capture and add fresh showcase screenshots for the 20 Obelisk / 17 Link Plate lineup, including the 4-row Chest GUI and /obelisks recipes viewer, before publishing to Pumpkin Market."
+    "DONE (v0.1.0): clean semver tag exists and the WASM version matches the Market release tag.",
+    "TODO: capture and add fresh showcase screenshots for the 20 Obelisk / 17 Link Plate lineup, including the 4-row Chest GUI and /obelisks recipes viewer, into docs/storefront/screenshots/ before publishing to Pumpkin Market. See SUBMITTING.md."
   ],
   "keywords": [
     "obelisks",

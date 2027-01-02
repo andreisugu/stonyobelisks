@@ -1,0 +1,236 @@
+{
+  "name": "StonyObelisks",
+  "description": "Craftable survival fast travel for PumpkinMC: 20 themed Obelisk monuments, 17 Link Plate variants, and 4 travel items — with a steal-proof Java Chest GUI, native Bedrock Forms, and full permission integration. No resource pack or dependency plugin required.",
+  "commands": [
+    {
+      "name": "obelisks",
+      "aliases": [
+        "so",
+        "obelisk",
+        "stonyobelisks"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Root command for StonyObelisks — shows Page 1 command help when run with no arguments."
+    },
+    {
+      "usage": "obelisks help [1/2]",
+      "aliases": [
+        "so help",
+        "obelisk help",
+        "stonyobelisks help"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Show paginated player (page 1) and owner/admin (page 2) command help."
+    },
+    {
+      "usage": "obelisks recipes",
+      "aliases": [
+        "so recipes",
+        "obelisk recipes",
+        "stonyobelisks recipes"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Open the interactive in-game crafting recipe viewer (Java 3x3 Chest GUI with variant cycling or Bedrock SimpleForm)."
+    },
+    {
+      "usage": "obelisks info",
+      "aliases": [
+        "so info",
+        "obelisk info",
+        "stonyobelisks info"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Show plugin version, Obelisk/Link Plate/player counts, revision, and active settings."
+    },
+    {
+      "usage": "obelisks list [page]",
+      "aliases": [
+        "so list",
+        "obelisk list",
+        "stonyobelisks list"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "List all Obelisks visible to you in chat with visibility and optional coordinates."
+    },
+    {
+      "usage": "obelisks pin <obelisk>",
+      "aliases": [
+        "so pin",
+        "obelisk pin",
+        "stonyobelisks pin"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Pin or unpin a visible Obelisk to the top of your personal list."
+    },
+    {
+      "usage": "obelisks hide <obelisk>",
+      "aliases": [
+        "so hide",
+        "obelisk hide",
+        "stonyobelisks hide"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Hide an Obelisk from your personal GUI list without forgetting it."
+    },
+    {
+      "usage": "obelisks unhide <obelisk>",
+      "aliases": [
+        "so unhide",
+        "obelisk unhide",
+        "stonyobelisks unhide"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Restore a previously hidden Obelisk to your GUI list."
+    },
+    {
+      "usage": "obelisks forget <obelisk>",
+      "aliases": [
+        "so forget",
+        "obelisk forget",
+        "stonyobelisks forget"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Forget a discovered Obelisk from your personal discovery list."
+    },
+    {
+      "usage": "obelisks reorder \"<obelisk>\" <up/down/top>",
+      "aliases": [
+        "so reorder",
+        "obelisk reorder",
+        "stonyobelisks reorder"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Move an Obelisk up, down, or to the top of your personal GUI ordering."
+    },
+    {
+      "usage": "obelisks menu",
+      "aliases": [
+        "so menu",
+        "obelisk menu",
+        "stonyobelisks menu"
+      ],
+      "permission": "stonyobelisks:command.menu",
+      "description": "Open the Obelisks Chest GUI (Java) or native SimpleForm (Bedrock) from anywhere."
+    },
+    {
+      "usage": "obelisks warp <obelisk>",
+      "aliases": [
+        "so warp",
+        "obelisk warp",
+        "stonyobelisks warp"
+      ],
+      "permission": "stonyobelisks:command.warp",
+      "description": "Teleport directly to a discovered, public, or shared Obelisk."
+    },
+    {
+      "usage": "obelisks rename \"<obelisk>\" <new-name>",
+      "aliases": [
+        "so rename",
+        "obelisk rename",
+        "stonyobelisks rename"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Rename an Obelisk you own (or any Obelisk as a manager) and update its hologram and linked Link Plates."
+    },
+    {
+      "usage": "obelisks icon \"<obelisk>\" [hand/reset/<item>]",
+      "aliases": [
+        "so icon",
+        "obelisk icon",
+        "stonyobelisks icon"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Set or reset the GUI icon item of an owned Obelisk."
+    },
+    {
+      "usage": "obelisks visibility \"<obelisk>\" <discoverable/public/private>",
+      "aliases": [
+        "so visibility",
+        "obelisk visibility",
+        "stonyobelisks visibility"
+      ],
+      "permission": "stonyobelisks:edit.visibility",
+      "description": "Set an owned Obelisk's visibility (setting Public also requires stonyobelisks:visibility.public)."
+    },
+    {
+      "usage": "obelisks protect \"<obelisk>\" <on/off>",
+      "aliases": [
+        "so protect",
+        "obelisk protect",
+        "stonyobelisks protect"
+      ],
+      "permission": "stonyobelisks:edit.protection",
+      "description": "Enable or disable break and explosion protection on an owned Obelisk."
+    },
+    {
+      "usage": "obelisks hologram \"<name>\" <on/off>",
+      "aliases": [
+        "so hologram",
+        "obelisk hologram",
+        "stonyobelisks hologram"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Show or hide the floating TextDisplay hologram on an owned Obelisk or Link Plate."
+    },
+    {
+      "usage": "obelisks share \"<obelisk>\" <add/remove/list> [player]",
+      "aliases": [
+        "so share",
+        "obelisk share",
+        "stonyobelisks share"
+      ],
+      "permission": "stonyobelisks:edit.share",
+      "description": "Add, remove, or list players allowed to access an owned Private Obelisk."
+    },
+    {
+      "usage": "obelisks remove <obelisk>",
+      "aliases": [
+        "so remove",
+        "obelisk remove",
+        "stonyobelisks remove"
+      ],
+      "permission": "stonyobelisks:use",
+      "description": "Dismantle an owned Obelisk cleanly from the world and storage."
+    },
+    {
+      "usage": "obelisks give <player> <item> [variant] [amount]",
+      "aliases": [
+        "so give",
+        "obelisk give",
+        "stonyobelisks give"
+      ],
+      "permission": "stonyobelisks:manage",
+      "description": "Give Obelisks (20 variants), Link Plates (17 variants), Lodestars, Gilded Eyes, Recall Shards, or Bound Pearls to an online player."
+    },
+    {
+      "usage": "obelisks place \"<name>\" [variant]",
+      "aliases": [
+        "so place",
+        "obelisk place",
+        "stonyobelisks place"
+      ],
+      "permission": "stonyobelisks:manage",
+      "description": "Place a named Obelisk monument directly at your current position."
+    },
+    {
+      "usage": "obelisks rebuild",
+      "aliases": [
+        "so rebuild",
+        "obelisk rebuild",
+        "stonyobelisks rebuild"
+      ],
+      "permission": "stonyobelisks:admin",
+      "description": "Rebuild all stored Obelisk monuments, Link Plates, and floating holograms in loaded worlds."
+    },
+    {
+      "usage": "obelisks reload",
+      "aliases": [
+        "so reload",
+        "obelisk reload",
+        "stonyobelisks reload"
+      ],
+      "permission": "stonyobelisks:admin",
+      "description": "Hot-reload config.toml and immediately sync Obelisk and Link Plate holograms."
+    }
+  ]
+}

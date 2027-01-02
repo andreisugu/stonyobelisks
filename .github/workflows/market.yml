@@ -1,0 +1,122 @@
+name: Pumpkin Market
+
+# Manual dispatch only: nothing publishes to the Market unless someone
+# explicitly runs this workflow with dry-run disabled and the repository
+# secret/variable configured (see docs/storefront/SUBMITTING.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (for example v0.1.0)"
+        required: true
+        type: string
+      track:
+        description: "Release track"
+        required: true
+        default: stable
+        type: choice
+        options: [stable, beta, alpha]
+      dry-run:
+        description: "Validate inputs and resolve the listing without any Market write"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+  WASM_TARGET: wasm32-wasip3
+  WASM_PATH: target/wasm32-wasip3/release/stonyobelisks_pumpkin.wasm
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.tag }} to Pumpkin Market
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag }}
+
+      - name: Verify tag matches derived version
+        id: version
+        run: |
+          ./scripts/git-version.sh --tag "${{ inputs.tag }}"
+          echo "version=$(./scripts/git-version.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }} and ${{ env.WASM_TARGET }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup target add "$WASM_TARGET" --toolchain "$RUST_TOOLCHAIN"
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build wasm32-wasip3 release component
+        run: cargo build --release --target "$WASM_TARGET" -p stonyobelisks-pumpkin --locked
+
+      - name: Verify the WASM artifact exists
+        run: test -f "$WASM_PATH"
+
+      - name: Generate Market metadata
+        id: metadata
+        # damienmillet/pumpkinmc-market-action v1 (pinned commit; env context is
+        # not allowed in `uses`, so the SHA is literal here and below)
+        uses: damienmillet/pumpkinmc-market-action/actions/generate-market-metadata@f0ea52c8eeeb48ff99f51c7de698a56b5de20dcc
+        with:
+          plugin-info-file: .github/plugin-info.json
+          readme-file: docs/storefront/pumpkin.md
+          readme-path: docs/storefront/pumpkin.md
+          repository-url: https://github.com/${{ github.repository }}
+          release-tag: ${{ inputs.tag }}
+          locale: en-US
+          output-file: ${{ runner.temp }}/market-metadata.json
+
+      - name: Collect release notes from the tag annotation
+        run: |
+          git tag -l --format='%(contents)' "${{ inputs.tag }}" > "${{ runner.temp }}/release-notes.md"
+          test -s "${{ runner.temp }}/release-notes.md"
+
+      - name: Detect listing screenshots
+        id: media
+        run: |
+          FILES=""
+          if [ -d docs/storefront/screenshots ]; then
+            FILES=$(find docs/storefront/screenshots -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.webp' \) | sort)
+          fi
+          if [ -n "$FILES" ]; then
+            {
+              echo "screenshots<<SCREENSHOTS_EOF"
+              echo "$FILES"
+              echo "SCREENSHOTS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            echo "Screenshots detected: $(echo "$FILES" | wc -l) file(s)"
+          else
+            echo "screenshots=" >> "$GITHUB_OUTPUT"
+            echo "::notice::No screenshots in docs/storefront/screenshots/ — the listing keeps its existing media."
+          fi
+
+      - name: Publish to Pumpkin Market
+        uses: damienmillet/pumpkinmc-market-action@f0ea52c8eeeb48ff99f51c7de698a56b5de20dcc
+        with:
+          plugin-id: ${{ vars.PUMPKIN_MARKET_PLUGIN_ID }}
+          version: ${{ steps.version.outputs.version }}
+          wasm-file: ${{ env.WASM_PATH }}
+          track: ${{ inputs.track }}
+          release-notes-file: ${{ runner.temp }}/release-notes.md
+          metadata-file: ${{ steps.metadata.outputs.metadata-file }}
+          icon-file: docs/storefront/icon.png
+          screenshots: ${{ steps.media.outputs.screenshots }}
+          api-token: ${{ secrets.PUMPKIN_MARKET_TOKEN }}
+          dry-run: ${{ inputs.dry-run }}
+          # Missing token or plugin id skips with a warning instead of failing,
+          # so test runs before the Market account is configured stay green.
+          warn: true
