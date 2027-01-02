@@ -19,6 +19,30 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
   <img src="docs/storefront/recipes/activators.png" alt="Lodestar, Gilded Eye, Recall Shard, and Bound Pearl Crafting Recipes" width="96%" />
 </p>
 
+## In-game Screenshots
+
+<p align="center">
+  <img src="docs/storefront/screenshots/obelisk-variants-1.png" alt="Obelisk variant monuments, lineup 1" width="96%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/screenshots/obelisk-variants-2.png" alt="Obelisk variant monuments, lineup 2" width="96%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/screenshots/link-plates-1.png" alt="Link Plate variants" width="96%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/screenshots/recipes-obelisks.png" alt="Recipe viewer: Obelisks" width="48%" />
+  <img src="docs/storefront/screenshots/recipes-lodestar.png" alt="Recipe viewer: Lodestar" width="48%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/screenshots/recipes-gilded-eye.png" alt="Recipe viewer: Gilded Eye" width="48%" />
+  <img src="docs/storefront/screenshots/recipes-bound-pearl.png" alt="Recipe viewer: Bound Pearl" width="48%" />
+</p>
+
 ## Features
 
 - **20 Craftable Themed Obelisk Variants:** Stone Brick, Mossy Ruins, Deepslate, Tuff, Copper, Oxidized Copper, Sandstone, Red Sandstone, Resin, Ocean, Mud Brick, Frost, Calcite, Cinnabar, Sulfur, Quartz, Blackstone, Nether Brick, Soulshale, and End — each forms a 2-block-tall full-block monument with a unique chiseled/pillar top item icon and an optional floating `TextDisplay` nameplate.

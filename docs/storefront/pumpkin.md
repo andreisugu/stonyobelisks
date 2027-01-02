@@ -18,6 +18,20 @@
 
 ![Lodestar, Gilded Eye, Recall Shard, and Bound Pearl](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/recipes/activators.png)
 
+## In-game Screenshots
+
+![Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-1.png)
+
+![More Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-2.png)
+
+![Link Plate variants](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/link-plates-1.png)
+
+![Recipe viewer: Obelisks](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-obelisks.png)
+
+![Recipe viewer: Lodestar](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-lodestar.png)
+
+![Recipe viewer: Bound Pearl](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/recipes-bound-pearl.png)
+
 ## How It Works
 
 1. **Discover & Craft:** Run `/obelisks recipes` (or `/so recipes`) any time to inspect all 41 crafting patterns in-game, or craft directly from the vanilla Crafting Table Recipe Book (Building, Redstone, and Misc tabs).

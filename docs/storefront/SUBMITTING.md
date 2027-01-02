@@ -42,12 +42,12 @@ generates listing metadata, and uploads version + metadata + icon + screenshots.
    files directly and needs no repo secret.
 3. **Configure the repository variable**: `PUMPKIN_MARKET_PLUGIN_ID` = `347`
    (the action also accepts the public_id `jJ0AlF17`).
-4. **Capture showcase screenshots** into `docs/storefront/screenshots/`
-   (PNG/JPG/WebP). This is the one content gap: the directory does not exist
-   yet. Suggested shots: the 4-row Chest GUI destination list, the Bedrock
-   SimpleForm destination list, an in-world Obelisk monument with nameplate,
-   and the recipe viewer. The Market API is add-only for screenshots, so
-   curate before the first real publish.
+4. ~~**Capture showcase screenshots**~~ — DONE 2027-01-02: 10 in-game captures
+   (owner's Horizon screenshots, oldest four excluded) curated into
+   `docs/storefront/screenshots/`; lineup shots cropped to remove overlapping
+   nameplate text. 6 uploaded to the Market gallery, all 10 referenced from
+   `README.md` and `pumpkin.md`. The Market API is add-only for screenshots, so
+   curate before any future upload.
 5. **Test with a dry run**: dispatch the *Pumpkin Market* workflow
    (Actions tab) with the tag (e.g. `v0.1.0`) and `dry-run = true`. It
    validates inputs and resolves the listing without any write.

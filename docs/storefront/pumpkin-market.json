@@ -12,7 +12,7 @@
     "DONE (v0.1.0): clean semver tag exists and the WASM version matches the Market release tag.",
     "DONE (2027-01-02): Market listing created as draft — id 347, public_id jJ0AlF17 (see market_listing).",
     "DONE (2027-01-02): store icon uploaded and full listing metadata filled via PUT /api/plugins/347 (description 8419 chars, 23 commands, keywords, source link) — release key, no review trigger. Readiness now reports only the .wasm binary as missing.",
-    "TODO: capture showcase screenshots into docs/storefront/screenshots/ before the first real publish (Market API is add-only for screenshots).",
+    "DONE (2027-01-02): 10 in-game screenshots captured by the owner in ~/.local/share/horizon/screenshots/ (oldest four excluded per owner), curated into docs/storefront/screenshots/ — lineup shots cropped to remove overlapping nameplate text; 6 uploaded to the Market gallery (market_gallery: true), all 10 referenced from README.md and pumpkin.md.",
     "TODO (owner decision): upload the .wasm binary — this is the Publish Update flow and submits for review; do not do it without an explicit owner request."
   ],
   "keywords": [
@@ -25,7 +25,58 @@
   ],
   "icon_path": "docs/storefront/icon.png",
   "description_path": "docs/storefront/pumpkin.md",
-  "screenshots": [],
+  "screenshots": [
+    {
+      "file": "docs/storefront/screenshots/obelisk-variants-1.png",
+      "caption": "Obelisk variant monuments, lineup 1 (cropped from the original capture to remove overlapping nameplate text)",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/obelisk-variants-2.png",
+      "caption": "Obelisk variant monuments, lineup 2 (cropped)",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/link-plates-1.png",
+      "caption": "Link Plate variants (cropped)",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/link-plates-2.png",
+      "caption": "Link Plate wood variants (cropped)",
+      "market_gallery": false
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-obelisks.png",
+      "caption": "Recipe viewer: Obelisks",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-link-plates.png",
+      "caption": "Recipe viewer: Link Plates",
+      "market_gallery": false
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-lodestar.png",
+      "caption": "Recipe viewer: Lodestar",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-gilded-eye.png",
+      "caption": "Recipe viewer: Gilded Eye",
+      "market_gallery": false
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-recall-shard.png",
+      "caption": "Recipe viewer: Recall Shard",
+      "market_gallery": false
+    },
+    {
+      "file": "docs/storefront/screenshots/recipes-bound-pearl.png",
+      "caption": "Recipe viewer: Bound Pearl",
+      "market_gallery": true
+    }
+  ],
   "recipe_graphics": [
     {
       "file": "docs/storefront/recipes/obelisks-variants.gif",
