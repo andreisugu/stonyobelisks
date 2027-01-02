@@ -346,6 +346,7 @@
     "metadata_filled_at": "2027-01-02T00:25:00Z",
     "readiness_missing": [
       "Upload a valid WebAssembly (.wasm) binary in Publish Update."
-    ]
+    ],
+    "gallery_order": "Owner deleted 7 of 8 gallery images via the Market UI to make the house shot first, then had the rest re-added (2027-01-02). Current order (display_order: file): 6: obelisk-in-build (id 442, kept by owner), 7: warp-screen (444), 8: obelisk-variants-1 (445), 9: obelisk-variants-2 (446), 10: link-plates-1 (447), 11: recipes-obelisks (448), 12: recipes-lodestar (449), 13: recipes-bound-pearl (450). New uploads continue from max display_order + 1, so the house stays first."
   }
 }
