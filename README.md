@@ -22,6 +22,10 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 ## In-game Screenshots
 
 <p align="center">
+  <img src="docs/storefront/screenshots/obelisk-in-build.png" alt="An Obelisk monument beside a player build, with its nameplate" width="96%" />
+</p>
+
+<p align="center">
   <img src="docs/storefront/screenshots/obelisk-variants-1.png" alt="Obelisk variant monuments, lineup 1" width="96%" />
 </p>
 
@@ -34,12 +38,17 @@ Built as a pure-Rust `wasm32-wasip3` WASM component with zero external dependenc
 </p>
 
 <p align="center">
+  <img src="docs/storefront/screenshots/warp-screen.png" alt="Destination GUI with warp tooltip" width="48%" />
   <img src="docs/storefront/screenshots/recipes-obelisks.png" alt="Recipe viewer: Obelisks" width="48%" />
-  <img src="docs/storefront/screenshots/recipes-lodestar.png" alt="Recipe viewer: Lodestar" width="48%" />
 </p>
 
 <p align="center">
+  <img src="docs/storefront/screenshots/recipes-lodestar.png" alt="Recipe viewer: Lodestar" width="48%" />
   <img src="docs/storefront/screenshots/recipes-gilded-eye.png" alt="Recipe viewer: Gilded Eye" width="48%" />
+</p>
+
+<p align="center">
+  <img src="docs/storefront/screenshots/recipes-recall-shard.png" alt="Recipe viewer: Recall Shard" width="48%" />
   <img src="docs/storefront/screenshots/recipes-bound-pearl.png" alt="Recipe viewer: Bound Pearl" width="48%" />
 </p>
 

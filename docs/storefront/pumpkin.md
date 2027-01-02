@@ -20,6 +20,10 @@
 
 ## In-game Screenshots
 
+![An Obelisk monument beside a player build](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-in-build.png)
+
+![Destination GUI with warp tooltip](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/warp-screen.png)
+
 ![Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-1.png)
 
 ![More Obelisk variant monuments](https://raw.githubusercontent.com/andreisugu/stonyobelisks/main/docs/storefront/screenshots/obelisk-variants-2.png)

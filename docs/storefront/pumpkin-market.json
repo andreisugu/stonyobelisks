@@ -12,7 +12,7 @@
     "DONE (v0.1.0): clean semver tag exists and the WASM version matches the Market release tag.",
     "DONE (2027-01-02): Market listing created as draft — id 347, public_id jJ0AlF17 (see market_listing).",
     "DONE (2027-01-02): store icon uploaded and full listing metadata filled via PUT /api/plugins/347 (description 8419 chars, 23 commands, keywords, source link) — release key, no review trigger. Readiness now reports only the .wasm binary as missing.",
-    "DONE (2027-01-02): 10 in-game screenshots captured by the owner in ~/.local/share/horizon/screenshots/ (oldest four excluded per owner), curated into docs/storefront/screenshots/ — lineup shots cropped to remove overlapping nameplate text; 6 uploaded to the Market gallery (market_gallery: true), all 10 referenced from README.md and pumpkin.md.",
+    "DONE (2027-01-02): 12 in-game screenshots captured by the owner in ~/.local/share/horizon/screenshots/ (oldest four excluded per owner), curated into docs/storefront/screenshots/ — lineup shots cropped to remove overlapping nameplate text, the two full-HD shots downscaled to 1600px; 8 uploaded to the Market gallery (market_gallery: true), all referenced from README.md and pumpkin.md.",
     "TODO (owner decision): upload the .wasm binary — this is the Publish Update flow and submits for review; do not do it without an explicit owner request."
   ],
   "keywords": [
@@ -26,6 +26,16 @@
   "icon_path": "docs/storefront/icon.png",
   "description_path": "docs/storefront/pumpkin.md",
   "screenshots": [
+    {
+      "file": "docs/storefront/screenshots/obelisk-in-build.png",
+      "caption": "Obelisk monument beside a player build with nameplate",
+      "market_gallery": true
+    },
+    {
+      "file": "docs/storefront/screenshots/warp-screen.png",
+      "caption": "Destination GUI with warp tooltip (distance, cost, visibility)",
+      "market_gallery": true
+    },
     {
       "file": "docs/storefront/screenshots/obelisk-variants-1.png",
       "caption": "Obelisk variant monuments, lineup 1 (cropped from the original capture to remove overlapping nameplate text)",
